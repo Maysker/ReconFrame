@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ReconFrame
+GenericName=Photogrammetry Reconstruction
+Comment=Local photogrammetry: photos in, validated point cloud out
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Graphics;3DGraphics;
+Keywords=photogrammetry;point cloud;COLMAP;reconstruction;
+StartupNotify=true

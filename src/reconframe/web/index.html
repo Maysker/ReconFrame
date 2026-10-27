@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReconFrame</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1.5' y='1.5' width='29' height='29' rx='6' fill='%230b0d0f' stroke='%233cc8b4' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='13' font-weight='700' fill='%233cc8b4' text-anchor='middle'%3ERF%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <header>
+    <button id="goHome" class="brand" title="Home"><span class="mark">RF</span><span><h1>ReconFrame</h1><p>Local photogrammetry reconstruction</p></span></button>
+    <div id="workspaceHeader" class="workspace-header" hidden>
+      <div class="workspace-title"><span class="muted">Reconstruction</span><strong id="workspaceTitle">New reconstruction</strong></div>
+      <div class="display-mode" id="displayMode" role="group" aria-label="Display level" title="Changes how much detail is shown; it never changes reconstruction settings."><button type="button" data-mode="standard">Standard</button><button type="button" data-mode="advanced">Advanced</button></div>
+    </div>
+  </header>
+  <main>
+    <section class="home view" id="home">
+      <div class="home-intro"><h2>Photos in, point cloud out</h2><p>Choose photographs, pick a quality profile, run the reconstruction and inspect the validated point cloud.</p></div>
+      <div class="home-actions">
+        <div class="home-card">
+          <h3>New reconstruction</h3>
+          <p>Start from a folder of photographs. ReconFrame audits them before anything is processed.</p>
+          <button id="newReconstruction" class="primary">New reconstruction</button>
+        </div>
+        <div class="home-card">
+          <h3>Open existing reconstruction</h3>
+          <p>Open a ReconFrame run folder to view its result or continue processing.</p>
+          <label>Run folder <span><input id="openRunPath" placeholder="/path/to/run"><button id="browseRun" class="desktop-only" hidden>Choose folder…</button></span></label>
+          <p class="muted browser-only">In a web browser, paste the full folder path: browsers do not reveal local folder paths to ReconFrame. The desktop app offers a folder dialog.</p>
+          <button id="openRun">Open reconstruction</button>
+        </div>
+      </div>
+      <div id="homeContinue" class="home-continue" hidden><div><span class="muted">Current session</span><strong id="homeContinueLabel">—</strong></div><button id="continueWorkspace">Return to workspace</button></div>
+      <p id="homeMessage" class="muted"></p>
+    </section>
+
+    <section class="workspace-view view" id="workspaceView" hidden>
+      <div class="workflow-navigation">
+        <nav class="steps" id="steps" aria-label="Reconstruction steps">
+          <button class="step" data-section="photos"><span>1</span>Photos</button>
+          <button class="step" data-section="quality"><span>2</span>Quality</button>
+          <button class="step" data-section="reconstruct"><span>3</span>Reconstruct</button>
+          <button class="step" data-section="result"><span>4</span>Result</button>
+        </nav>
+        <div class="workflow-actions">
+          <button id="continueSetup" class="primary workflow-primary" disabled>Continue</button>
+          <button id="startReconstruction" class="primary workflow-primary" aria-describedby="startBlocked" hidden>Start reconstruction</button>
+          <button id="frozenContinue" class="primary workflow-primary" hidden>Go to Reconstruct</button>
+          <button id="resumeReconstruction" class="primary workflow-primary" hidden>Resume reconstruction</button>
+          <button id="viewResult" class="primary workflow-primary" hidden>View result</button>
+          <button id="openResultFolder" class="primary workflow-primary" hidden>Open output folder</button>
+        </div>
+      </div>
+      <p id="current" class="status-line">Idle</p>
+
+      <section class="panel" id="photos" data-panel="photos">
+        <div id="photoInputs" class="photo-inputs">
+          <div class="section-title"><div><h2>Photos</h2><p>Select the photographs and audit them before reconstruction.</p></div></div>
+          <label>Photo folder <span><input id="images" placeholder="/path/to/photos"><button id="chooseImages" class="desktop-only" hidden>Choose folder…</button></span></label>
+          <p class="muted browser-only">In a web browser, paste the full path of the photo folder: browsers do not reveal local folder paths to ReconFrame. The desktop app offers a folder dialog.</p>
+          <p id="locationSummary" class="location-summary" hidden></p>
+          <div class="actions"><button id="startAudit" class="primary" hidden>Retry audit</button></div>
+          <p id="auditBlocked" class="start-blocked"></p>
+          <details id="photoLocations"><summary>File locations and existing audits</summary>
+            <div class="location-details">
+              <label>Audit output <input id="auditOutput" placeholder="Suggested automatically after choosing photos"><small>A new, empty folder outside the photo folder. Existing folders are never overwritten.</small></label>
+              <div class="actions"><button id="reviewSetup">Review existing audit</button><small class="muted">Opens audit.json in the Audit output folder.</small></div>
+            </div>
+          </details>
+        </div>
+        <p id="photoRunNote" class="muted" hidden>Audit preserved with this reconstruction. Photos and audit settings are frozen for an existing run.</p>
+        <div class="audit-results" id="auditResults" hidden>
+          <div class="section-title"><div><h2>Photo Audit Results</h2><p id="auditMessage">Reviewing the selected photographs…</p></div><span id="auditBadge" class="badge">Audit</span></div>
+          <div id="auditSummary" class="audit-summary"></div>
+          <div class="audit-overview">
+            <div><h3>Capture metadata</h3><dl id="auditMetadata"></dl></div>
+            <div class="advanced-only"><h3>Advisory diagnostics</h3><p id="auditAdvisory" class="muted"></p><dl id="auditDiagnostics"></dl></div>
+          </div>
+          <div id="auditWarningsBlock"><h3>Warnings and issues</h3><div id="auditWarnings" class="audit-warnings"></div></div>
+          <div><h3>Proposed camera groups</h3><p id="cameraPolicy" class="muted advanced-only"></p><div id="cameraGroups" class="camera-groups"></div></div>
+          <div id="duplicateBlock"><h3>Exact duplicate groups</h3><div id="duplicateGroups" class="duplicate-groups"></div></div>
+          <div><div class="section-title"><div><h3>Audited images</h3><p>Thumbnails only; source-resolution images are not served to the gallery.</p></div><span id="galleryCount" class="muted"></span></div><div id="auditGallery" class="audit-gallery"></div></div>
+        </div>
+      </section>
+
+      <section class="panel setup" id="setup" data-panel="quality" hidden>
+        <div class="section-title"><div><h2>Reconstruction setup</h2><p id="setupSubtitle">Choose a quality profile before processing begins.</p></div><span id="presetStatus" class="badge advanced-only">Verified</span></div>
+        <p id="frozenNote" class="frozen-note" hidden>This reconstruction already exists. Its preset and configuration are frozen and shown read-only.</p>
+        <div id="datasetSummary" class="summary-grid new-run-only"><div><strong>—</strong><span>images</span></div><div><strong>—</strong><span>resolution</span></div><div><strong>—</strong><span>camera groups</span></div></div>
+        <p id="cameraInfo" class="muted new-run-only">Run an audit to detect camera information.</p>
+        <div id="presetChoices" class="preset-choices"></div>
+        <p id="readiness" class="readiness standard-only new-run-only"></p>
+        <p id="startBlocked" class="start-blocked new-run-only" aria-live="polite"></p>
+        <div class="effective advanced-only"><span>Dense resolution <strong id="denseSummary">—</strong></span><span>Matching <strong id="matchingSummary">—</strong></span><span>PatchMatch <strong id="patchSummary">—</strong></span></div>
+        <div id="resourceChecks" class="new-run-only advanced-only">
+          <div class="effective"><span>GPU <strong id="gpuSummary">—</strong></span><span>Available VRAM <strong id="vramSummary">—</strong></span><span>Free disk <strong id="diskSummary">—</strong></span></div>
+          <div class="effective colmap-status"><span>COLMAP <strong id="colmapSummary">Not checked</strong><small id="colmapPath"></small></span></div>
+        </div>
+ <label id="colmapField" class="advanced-only">COLMAP executable <input id="colmapExecutable" placeholder="Blank discovers colmap from PATH"><small>Runtime environment setting; it does not change the selected quality preset.</small></label>
+        <details id="advanced" class="advanced-only"><summary id="advancedSummary">Quality effective settings (read-only)</summary>
+          <div class="configuration-mode">
+            <p id="configurationHelp" class="muted">These parameters come from the selected predefined profile and cannot be edited in place.</p>
+            <div class="configuration-actions">
+              <button id="customizeSettings" type="button">Customize settings</button>
+              <button id="resetSettings" type="button" hidden>Reset to defaults</button>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <fieldset><legend>Input / Features</legend>
+              <label>Camera model <input data-config="camera.model"></label><label>Grouping <input data-config="camera.grouping"></label>
+              <label>Feature max image size <input type="number" data-config="feature_extraction.max_image_size"></label><label>Maximum features <input type="number" data-config="feature_extraction.max_num_features"></label>
+              <label>Feature GPU index <input data-config="feature_extraction.gpu_index"></label><label><input type="checkbox" data-config="feature_extraction.use_gpu"> Use GPU</label>
+            </fieldset>
+            <fieldset><legend>Matching</legend>
+              <label>Strategy <select data-config="matching.strategy"><option>exhaustive</option><option>sequential</option></select></label>
+              <label>Matching GPU index <input data-config="matching.gpu_index"></label><label><input type="checkbox" data-config="matching.use_gpu"> Use GPU</label>
+              <label>Maximum ratio <input type="number" step="0.01" data-config="matching.max_ratio"></label><label>Maximum distance <input type="number" step="0.01" data-config="matching.max_distance"></label>
+              <label>Sequential overlap <input type="number" data-config="matching.sequential_overlap"></label><label><input type="checkbox" data-config="matching.sequential_quadratic_overlap"> Quadratic sequential overlap</label><label><input type="checkbox" data-config="matching.guided_matching"> Guided matching</label><label><input type="checkbox" data-config="matching.cross_check"> Cross-check</label>
+            </fieldset>
+            <fieldset><legend>Sparse reconstruction</legend>
+              <label>Maximum models <input type="number" data-config="mapper.max_num_models"></label><label>Minimum model size <input type="number" data-config="mapper.min_model_size"></label><label>Threads (-1 auto) <input type="number" data-config="mapper.num_threads"></label><label>Random seed <input type="number" data-config="mapper.random_seed"></label>
+              <label><input type="checkbox" data-config="mapper.multiple_models"> Multiple models</label><label><input type="checkbox" data-config="mapper.refine_focal_length"> Refine focal length</label><label><input type="checkbox" data-config="mapper.refine_principal_point"> Refine principal point</label><label><input type="checkbox" data-config="mapper.refine_extra_parameters"> Refine lens parameters</label>
+            </fieldset>
+            <fieldset><legend>Dense reconstruction</legend>
+              <label>Maximum image size <input type="number" data-config="dense.max_image_size"></label><label>Threads (-1 auto) <input type="number" data-config="dense.num_threads"></label><label>Copy policy <select data-config="dense.copy_policy"><option>COPY</option><option>SOFT_LINK</option><option>HARD_LINK</option></select></label>
+            </fieldset>
+            <fieldset><legend>PatchMatch</legend>
+              <label>Consistency <select data-config="patch_match.consistency_mode"><option>geometric</option><option>photometric</option></select></label><label>GPU index <input data-config="patch_match.gpu_index"></label><label>Maximum image size <input type="number" data-config="patch_match.max_image_size"></label><label>Cache (GiB) <input type="number" step="0.5" data-config="patch_match.cache_size_gib"></label>
+            </fieldset>
+            <fieldset><legend>Fusion</legend>
+              <label>Input <select data-config="fusion.input_type"><option>geometric</option><option>photometric</option></select></label><label>Minimum pixels <input type="number" data-config="fusion.min_num_pixels"></label><label>Max reprojection error <input type="number" step="0.1" data-config="fusion.max_reprojection_error"></label><label>Max depth error <input type="number" step="0.001" data-config="fusion.max_depth_error"></label><label>Max normal error <input type="number" step="0.1" data-config="fusion.max_normal_error"></label>
+            </fieldset>
+          </div>
+        </details>
+        <div class="new-run-only">
+          <p id="storageNote" class="muted advanced-only"></p>
+          <div class="location-row"><div><span class="muted">Results folder</span><code id="runPathDisplay">—</code></div><button id="changeRunPath">Change…</button></div>
+          <label id="runPathEditor" hidden>Run folder <input id="runPath" placeholder="/path/to/new/run"><small>A new or empty folder outside the photo folder; existing data is never overwritten.</small></label>
+          <p id="runPathMessage" class="muted"></p>
+          <div id="colmapWarning" class="error-card warning" role="alert" hidden>
+            <h3>COLMAP was not found</h3>
+            <p>ReconFrame cannot start processing without COLMAP. Reconstruction runs on an external <strong>COLMAP 4.x built with CUDA</strong> and needs an NVIDIA GPU. This ReconFrame installation does not include COLMAP. Install a CUDA build of COLMAP and make <code>colmap</code> available on the PATH, or switch to Advanced and enter the full path in “COLMAP executable”. Photos can still be reviewed and existing reconstructions opened.</p>
+            <details><summary>Technical details</summary><pre id="colmapWarningDetail"></pre></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel workspace" id="reconstruct" data-panel="reconstruct" hidden>
+        <div class="section-title"><div><h2>Reconstruction</h2><p id="runLabel" class="run-path advanced-only">No run open</p></div><div class="actions"><button id="openInspector" class="advanced-only" hidden title="Read-only view of everything this run stored for each stage">Pipeline Inspector</button><button id="openOutput" hidden>Open cloud location</button><button id="cancel" class="danger" hidden>Cancel</button></div></div>
+        <div class="stage-hero" id="stageHero" data-state="idle">
+          <div class="hero-head"><div><span class="muted">Current stage</span><strong id="pipelineStage">—</strong></div><span class="hero-state"><span class="muted">Overall status</span><strong id="pipelineStatus" class="state-chip">Idle</strong></span></div>
+          <div id="stageProgress" class="stage-progress" hidden><div class="progress-track"><span id="stageProgressFill"></span></div><span id="stageProgressText"></span></div>
+          <div class="hero-meta"><span>Stage time <strong id="stageElapsed">—</strong></span><span>Total time <strong id="pipelineElapsed">—</strong></span></div>
+        </div>
+        <p id="resumeNote" class="muted resume-note"></p>
+        <p id="pipelineMessage" class="muted">Create a run to begin.</p>
+        <div id="pipelineError" class="error-card" role="alert" hidden></div>
+        <div id="registrationNotice" class="error-card warning" hidden><h3></h3><p></p></div>
+        <div id="modelReview" class="model-review" hidden>
+          <div class="section-title"><div><h3>Sparse Reconstruction Review</h3><p id="sparseReviewMessage">Reconstruction is paused, not failed. Inspect candidates before selecting one.</p></div><span id="sparseReviewBadge" class="badge">Paused</span></div>
+          <div id="modelChoices" class="model-choices"></div>
+          <div class="sparse-review-layout">
+            <div class="cloud-viewer sparse-viewer" id="sparseViewer">
+              <canvas id="sparseCanvas" aria-label="Interactive sparse reconstruction preview"></canvas>
+              <div class="viewer-toolbar"><button id="fitSparse">Fit / reset</button><span><label>Point size <input id="sparsePointSize" type="range" min="1" max="8" value="2" step="0.5"></label><label><input id="showSparseCameras" type="checkbox" checked> Cameras</label></span></div>
+              <p id="sparseViewerMessage">Choose a model to inspect it.</p>
+              <span class="viewer-help">Drag to orbit · Shift/right drag to pan · Wheel to zoom</span>
+            </div>
+            <div class="sparse-details">
+              <h3 id="inspectedModelTitle">No model inspected</h3>
+              <div id="sparseModelSummary" class="result-summary"></div>
+              <div class="image-registration"><div class="section-title"><h3>Source images</h3><select id="sparseImageFilter"><option value="all">All images</option><option value="registered">Registered</option><option value="unregistered">Unregistered</option></select></div><div id="sparseImages"></div></div>
+              <p id="sparseSelectionConfirmation" class="muted"></p>
+              <button id="selectSparseModel" class="primary wide" disabled>Select Model for Reconstruction</button>
+            </div>
+          </div>
+          <button id="continueReconstruction" disabled>Continue reconstruction</button>
+        </div>
+        <ol id="stages"></ol>
+        <details class="recovery advanced-only"><summary>Advanced stage recovery</summary><div id="manualStages" class="actions"></div></details>
+        <details class="activity advanced-only"><summary>Activity log</summary><div id="events"></div></details>
+      </section>
+
+      <section class="panel result" id="result" data-panel="result" hidden>
+        <div class="section-title"><div><h2>Reconstruction result</h2><p id="resultMessage">Validating final point cloud…</p></div><span id="resultBadge" class="badge">Complete</span></div>
+        <div id="resultRegistrationNotice" class="error-card warning" hidden><h3></h3><p></p></div>
+        <div class="result-layout">
+          <div class="cloud-viewer" id="cloudViewer">
+            <canvas id="cloudCanvas" aria-label="Interactive point-cloud preview"></canvas>
+            <div class="viewer-toolbar"><button id="fitCloud">Fit to cloud</button><label>Point size <input id="pointSize" type="range" min="1" max="8" value="2" step="0.5"></label></div>
+            <p id="viewerMessage">Generate a preview to inspect the final cloud.</p>
+            <span class="viewer-help">Drag to orbit · Shift/right drag to pan · Wheel to zoom</span>
+          </div>
+          <div class="result-details">
+            <div id="resultSummary" class="result-summary"></div>
+            <div class="bounds advanced-only"><h3>Bounding box</h3><code id="cloudBounds">—</code></div>
+            <div class="cloud-path advanced-only"><h3>Final cloud</h3><code id="cloudPath">—</code></div>
+            <div class="actions result-actions"><button id="regeneratePreview" class="advanced-only">Regenerate preview</button></div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+  <dialog id="cancelDialog"><h2>Cancel the reconstruction?</h2><p id="cancelText"></p><div class="actions"><button id="keepRunning" class="primary">Keep running</button><button id="confirmCancel" class="danger">Cancel reconstruction</button></div></dialog>
+  <dialog id="logViewer"><div class="detail-header"><div><h2>COLMAP log</h2><p id="logPath" class="muted"></p></div><div class="actions"><a id="logDownload" class="button-link" href="#" download>Download full log</a><button id="closeLog">Close</button></div></div><p id="logNote" class="muted"></p><pre id="logText"></pre></dialog>
+  <dialog id="inspector" aria-labelledby="inspectorTitle"><div class="detail-header"><div><h2 id="inspectorTitle">Pipeline Inspector</h2><p id="inspectorRun" class="muted"></p></div><div class="actions"><span class="insp-badge">Read-only</span><button id="closeInspector">Close</button></div></div><div class="insp-layout"><nav id="inspectorStages" class="insp-stages" aria-label="Pipeline stages"></nav><div id="inspectorDetail" class="insp-detail"></div></div></dialog>
+  <dialog id="imageDetail"><div class="detail-header"><div><h2 id="detailTitle">Image details</h2><p id="detailPath" class="muted"></p></div><button id="closeImageDetail">Close</button></div><img id="detailThumbnail" alt="Selected audit thumbnail"><div id="detailContent" class="detail-content"></div><details><summary>Technical details</summary><dl id="detailTechnical"></dl></details><p id="detailAdvisory" class="muted"></p></dialog>
+  <script src="/viewer.js"></script>
+  <script src="/navigation.js"></script>
+  <script src="/inspector.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+#!/bin/sh
+# ReconFrame launcher (Debian package). A COLMAP shipped inside the package, if any, is offered through
+# RECONFRAME_COLMAP unless the caller already set it; ReconFrame then resolves COLMAP as documented: the path entered
+# in the app, then RECONFRAME_COLMAP, then 'colmap' on PATH.
+if [ -z "${RECONFRAME_COLMAP:-}" ] && [ -x /usr/lib/reconframe/colmap/bin/colmap ]; then
+  RECONFRAME_COLMAP=/usr/lib/reconframe/colmap/bin/colmap
+  RECONFRAME_COLMAP_SOURCE=bundled
+  export RECONFRAME_COLMAP RECONFRAME_COLMAP_SOURCE
+fi
+exec /usr/bin/python3 -s /usr/lib/reconframe/reconframe_entry.py @COMMAND@ "$@"

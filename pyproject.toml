@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reconframe"
+version = "1.0.0"
+description = "Local-first photogrammetry reconstruction and diagnostics tool"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Adam Gazdiev" }]
+requires-python = ">=3.11"
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+]
+dependencies = [
+  "numpy>=1.26",
+  "opencv-python-headless>=4.10",
+  "Pillow>=10",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+desktop = ["pywebview>=5"]
+
+[project.scripts]
+reconframe = "reconframe.cli:main"
+reconframe-desktop = "reconframe.desktop:main"
+
+[tool.setuptools.package-data]
+reconframe = ["web/*.html", "web/*.css", "web/*.js"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+pythonpath = ["src"]
