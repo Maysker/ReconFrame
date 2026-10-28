@@ -1,4 +1,12 @@
-# ReconFrame — Reproducible Photogrammetry & Pipeline Diagnostics
+<h1>
+  <img src="packaging/linux/reconframe.svg"
+       alt="ReconFrame icon"
+       width="64"
+       align="absmiddle">
+  ReconFrame
+</h1>
+
+**Reproducible Photogrammetry & Pipeline Diagnostics**
 
 ReconFrame is a local-first Linux application for running a repeatable photogrammetry workflow and inspecting the
 evidence produced by each stage. It provides a PyWebView desktop interface, a local browser interface and command-line
