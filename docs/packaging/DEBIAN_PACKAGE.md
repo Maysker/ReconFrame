@@ -5,12 +5,12 @@
 - **License:** ReconFrame-owned source is MIT
 - **COLMAP:** externally installed; not included
 
-The package is built from reviewed, tracked public-source files by `packaging/debian/build-deb.sh`. A final package
-has not yet been built from this release candidate.
+The package is built from reviewed, tracked public-source files by `packaging/debian/build-deb.sh`. Release artifacts
+are attached separately to GitHub Releases and are not committed to the source repository.
 
 ## Build and install
 
-After the public candidate becomes a reviewed Git repository:
+From the reviewed public Git repository:
 
 ```bash
 packaging/debian/build-deb.sh
@@ -76,5 +76,5 @@ Before publishing the `.deb`:
 5. confirm that no COLMAP/CUDA/SiftGPU binary or private material is present;
 6. install, launch and remove it in the supported clean Ubuntu environment.
 
-These checks are intentionally deferred in the source-preparation phase; this document does not claim that the final
-1.0.0 package has already been rebuilt or tested.
+For v1.0.0 these checks are completed against the final release commit before the package and its SHA-256 checksum are
+attached to the GitHub Release.

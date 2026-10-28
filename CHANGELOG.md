@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — release candidate (2026-10-27)
+## 1.0.0 — 2026-10-28
 
 First version of ReconFrame: a reproducible photogrammetry workflow with stage-level diagnostics, built around
 COLMAP. The public source is licensed under MIT and uses an externally installed COLMAP executable.
@@ -100,8 +100,9 @@ No overall quality score. Hypotheses are relative to the run and labelled as suc
 - `reconframe check-colmap` (GPU self-test);
 - a clear message, when COLMAP is missing, that reconstruction needs an external COLMAP built with CUDA.
 
-The public package and source distribution do not bundle COLMAP. The final 1.0.0 packages have not yet been rebuilt
-from this candidate. Any separately produced derivative bundle requires its own dependency, license and
+The public package and source distribution do not bundle COLMAP. The 1.0.0 public Debian package is built from the
+tagged source, records its source commit and is validated in a clean Ubuntu environment. Any separately produced
+derivative bundle requires its own dependency, license and
 redistribution review.
 
 ### Verification
@@ -125,7 +126,8 @@ or accuracy claims.
   initial-pair rejection reasons at the verbosity used. Runs whose database or models were deleted show stored
   diagnostics only.
 - **Scope:** no meshing or point-cloud editing.
-- **Build artifacts:** this source candidate contains no prebuilt package or bundled COLMAP artifact.
+- **Build artifacts:** the source repository contains no prebuilt package or bundled COLMAP artifact; release
+  binaries and checksums are distributed separately through GitHub Releases.
 
 ### Dependencies
 

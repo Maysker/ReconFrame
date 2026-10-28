@@ -4,8 +4,13 @@ ReconFrame is a local-first Linux application for running a repeatable photogram
 evidence produced by each stage. It provides a PyWebView desktop interface, a local browser interface and command-line
 stage controls.
 
-> **Release status:** ReconFrame 1.0.0 release candidate. The final public repository URL and release artifacts have
-> not yet been assigned.
+**Release:** ReconFrame 1.0.0 · [Source](https://github.com/Maysker/ReconFrame) ·
+[Releases](https://github.com/Maysker/ReconFrame/releases) · [User guide](docs/USER_GUIDE.md)
+
+![ReconFrame Pipeline Inspector showing measured feature-matching diagnostics](docs/assets/screenshots/pipeline-inspector.png)
+
+*The read-only Pipeline Inspector presents stored measurements, their artifact sources and stage status. This authentic
+GTK/WebKit capture uses a synthetic, non-location studio-object dataset created for public release documentation.*
 
 ## Relationship to COLMAP
 
@@ -43,6 +48,11 @@ The application header and workflow navigation stay accessible while the main co
 validation-gated primary action. Standard and Advanced are presentation modes only; they never change reconstruction
 parameters. The selected presentation mode is stored locally by the browser/WebView.
 
+![ReconFrame Photo Audit with verified synthetic studio-object views](docs/assets/screenshots/photo-audit.png)
+
+*Automatic Photo Audit over 36 coherent synthetic views: every image decoded, no duplicates were found, and one camera
+group was proposed. The generated imagery contains no real location or private source material.*
+
 ## Reconstruction profiles
 
 | Display name | Stored identifier | Meaning |
@@ -56,6 +66,18 @@ currently selected preset's resolved parameters into an independent Custom worki
 edits survive ordinary profile switching. **Reset to defaults** restores the recorded Fast or Quality baseline while
 keeping the profile identity Custom. Runtime settings, including the COLMAP executable path, remain separate from
 profile identity.
+
+![ReconFrame Quality setup ready to start with external CUDA-enabled COLMAP](docs/assets/screenshots/reconstruction-setup.png)
+
+*Quality selected in Advanced mode, with immutable profile settings, genuine GPU and external COLMAP 4.2.0 readiness,
+and the validation-gated Start action enabled.*
+
+### Advanced configuration
+
+![ReconFrame Advanced Custom configuration with editable reconstruction settings](docs/assets/screenshots/custom-configuration.png)
+
+*Advanced Custom configuration. Editable feature extraction, matching, sparse and dense reconstruction settings,
+initialized from Quality. Reset to defaults restores the original preset baseline.*
 
 The older `High` v2 definition remains available only for opening and resuming compatible existing runs; it is not
 offered for new runs. Runs created before preset metadata existed open as Custom/legacy with their stored settings.
@@ -94,7 +116,8 @@ reconstruction quality for a particular dataset.
 
 ## Debian package installation
 
-When the public package is released:
+Download `reconframe_1.0.0_amd64.deb` from the
+[ReconFrame v1.0.0 release](https://github.com/Maysker/ReconFrame/releases/tag/v1.0.0), then install it with APT:
 
 ```bash
 sudo apt install ./reconframe_1.0.0_amd64.deb
@@ -103,15 +126,16 @@ reconframe check-colmap
 
 APT supplies ReconFrame's Python and desktop dependencies. The package installs the CLI, desktop launcher, menu entry
 and generic RF icon. It does not include COLMAP. Package construction is documented in
-[docs/packaging/DEBIAN_PACKAGE.md](docs/packaging/DEBIAN_PACKAGE.md); the current source candidate has not been rebuilt
-as a final release package.
+[docs/packaging/DEBIAN_PACKAGE.md](docs/packaging/DEBIAN_PACKAGE.md). Verify the downloaded artifact against the
+SHA-256 value published with the GitHub release before installation.
 
 ## Source installation
 
-The final public repository URL is a release-metadata item still to be assigned. From a local checkout or source
-archive:
+From a local checkout or source archive:
 
 ```bash
+git clone https://github.com/Maysker/ReconFrame.git
+cd ReconFrame
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[test]'
@@ -215,8 +239,9 @@ python -m pytest
 node --check src/reconframe/web/app.js
 ```
 
-Most tests require neither COLMAP nor a GPU. Package-construction tests require Git and `dpkg-deb`; they are separate
-from the source-suite verification. No final public package has been built from this candidate yet.
+Most tests require neither COLMAP nor a GPU. Package-construction tests require Git and `dpkg-deb`. Release validation
+also inspects the built archive and exercises installation, GTK/WebKit startup and removal in a clean Ubuntu
+environment without launching a reconstruction.
 
 ## License and third-party software
 
