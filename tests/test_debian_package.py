@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import io
 import shutil
+import stat
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -14,8 +17,11 @@ needs_dpkg = pytest.mark.skipif(shutil.which("dpkg-deb") is None or shutil.which
                                 reason="dpkg-deb and git are required to build the Debian package")
 
 
-def _build(output: Path, *arguments: str) -> Path:
-    subprocess.run([str(BUILD), "--output", str(output), *arguments], check=True, capture_output=True, text=True)
+def _build(output: Path, *arguments: str, umask: str | None = None) -> Path:
+    command = [str(BUILD), "--output", str(output), *arguments]
+    if umask is not None:
+        command = ["bash", "-c", 'umask "$1"; shift; exec "$@"', "reconframe-build", umask, *command]
+    subprocess.run(command, check=True, capture_output=True, text=True)
     packages = list(output.glob("*.deb"))
     assert len(packages) == 1
     return packages[0]
@@ -29,6 +35,13 @@ def _contents(deb: Path) -> list[str]:
 
 def _field(deb: Path, name: str) -> str:
     return subprocess.run(["dpkg-deb", "-f", str(deb), name], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _members(deb: Path, *, control: bool = False) -> dict[str, tarfile.TarInfo]:
+    option = "--ctrl-tarfile" if control else "--fsys-tarfile"
+    archive = subprocess.run(["dpkg-deb", option, str(deb)], check=True, capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as value:
+        return {member.name.removeprefix("./"): member for member in value.getmembers() if member.name != "."}
 
 
 @needs_dpkg
@@ -64,6 +77,41 @@ def test_variant_with_an_added_tree_replaces_the_public_package(tmp_path: Path) 
     assert "usr/lib/reconframe/colmap/bin/colmap" in _contents(deb)
     assert _field(deb, "Conflicts") == "reconframe" and _field(deb, "Replaces") == "reconframe"
     assert _field(deb, "Provides") == f"reconframe (= {__version__})" and _field(deb, "Depends").endswith("libgl1")
+
+
+@needs_dpkg
+def test_package_permissions_are_normalized_under_permissive_umask(tmp_path: Path) -> None:
+    added = tmp_path / "added"
+    added.mkdir()
+    ordinary = added / "ordinary.txt"
+    ordinary.write_text("ordinary\n", encoding="utf-8")
+    ordinary.chmod(0o664)
+    executable = added / "executable"
+    executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    executable.chmod(0o775)
+
+    deb = _build(tmp_path / "out", "--add-tree", f"{added}:usr/share/reconframe-permission-test", umask="0002")
+    payload = _members(deb)
+    executable_payload = {
+        "usr/bin/reconframe", "usr/bin/reconframe-desktop",
+        "usr/share/reconframe-permission-test/executable",
+    }
+    for name, member in payload.items():
+        assert not member.mode & (stat.S_IWGRP | stat.S_IWOTH), (name, oct(member.mode))
+        if member.isdir():
+            assert member.mode == 0o755, (name, oct(member.mode))
+        elif member.isfile():
+            expected = 0o755 if name in executable_payload else 0o644
+            assert member.mode == expected, (name, oct(member.mode))
+
+    control = _members(deb, control=True)
+    for name, member in control.items():
+        assert not member.mode & (stat.S_IWGRP | stat.S_IWOTH), (name, oct(member.mode))
+        if member.isdir():
+            assert member.mode == 0o755, (name, oct(member.mode))
+        elif member.isfile():
+            expected = 0o755 if name in {"postinst", "prerm"} else 0o644
+            assert member.mode == expected, (name, oct(member.mode))
 
 
 def test_launcher_offers_a_packaged_colmap_without_overriding_the_caller() -> None:

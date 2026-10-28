@@ -15,6 +15,7 @@
 # Python dependencies come from the distribution (python3-numpy, python3-opencv, python3-pil, python3-webview,
 # python3-gi), so APT resolves everything. The version is taken from pyproject.toml.
 set -euo pipefail
+umask 022
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 PACKAGE="reconframe"
@@ -143,7 +144,14 @@ SIZE="$(du -sk --exclude=DEBIAN "$PKG" | cut -f1)"
   fi
 } > "$PKG/DEBIAN/control"
 
+# Normalize the complete temporary package tree after every payload source has been staged. This makes archive modes
+# independent of the checkout, added-tree and caller umask. find does not follow symlinks unless explicitly asked.
 find "$PKG" -type d -exec chmod 755 {} +
+find "$PKG" -type f -exec sh -c '
+  for file do
+    if [ -x "$file" ]; then chmod 755 -- "$file"; else chmod 644 -- "$file"; fi
+  done
+' sh {} +
 mkdir -p "$OUTPUT"
 DEB="$OUTPUT/${PACKAGE}_${VERSION}_${ARCH}.deb"
 dpkg-deb --build --root-owner-group -Zxz "$PKG" "$DEB" >/dev/null
