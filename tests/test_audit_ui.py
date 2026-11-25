@@ -226,6 +226,7 @@ def test_run_creation_preserves_portable_audit_and_only_referenced_thumbnails(tm
 def test_run_creation_rejects_external_thumbnail_dependency(tmp_path: Path) -> None:
     source = tmp_path / "images"
     _photo(source / "one.png", (10, 20, 30), (16, 16))
+    _photo(source / "two.png", (20, 30, 40), (16, 16))
     audit_output = tmp_path / "audit"
     run_audit(source, audit_output, AuditSettings(thumbnail_max_dimension=8))
     audit_path = audit_output / "audit.json"

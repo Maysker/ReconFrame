@@ -99,3 +99,34 @@ def test_feature_stage_reports_gpu_out_of_memory_and_still_fails(tmp_path: Path,
     assert shown["message"].startswith("GpuOutOfMemoryError: Feature extraction ran out of GPU memory")
     assert "logs/feature_extraction_group_0001.attempt-01.log" in shown["message"]
     assert (run_root / "logs/feature_extraction_group_0001.attempt-01.log").read_text() == SIFTGPU_OOM_LOG
+
+
+def test_feature_command_failure_does_not_borrow_oom_from_another_group(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "images"
+    source.mkdir()
+    for name in ("one.jpg", "two.jpg"):
+        Image.new("RGB", (20, 12), (10, 20, 30)).save(source / name)
+    run_audit(source, tmp_path / "audit")  # No camera identity, so each image gets its own group.
+    monkeypatch.setattr(feature_module, "discover_colmap", lambda _: ColmapInstallation(
+        "/fake/colmap", "4.2.0", "COLMAP 4.2.0", "hash", "configured",
+    ))
+    failure = ColmapError("COLMAP command failed due to an invalid device ordinal")
+
+    class Runner:
+        def __init__(self, root: Path):
+            self.root = root
+            self.session_logs: list[Path] = []
+
+        def run(self, _command: list[str], name: str) -> Path:
+            log = self.root / "logs" / f"{name}.log"
+            self.session_logs.append(log)
+            if name.endswith("0001"):
+                log.write_text(SIFTGPU_OOM_LOG)
+                return log
+            log.write_text("CUDA error: invalid device ordinal\n")
+            raise failure
+
+    monkeypatch.setattr(feature_module, "CommandRunner", Runner)
+    with pytest.raises(ColmapError) as raised:
+        extract_features(image_directory=source, audit_path=tmp_path / "audit/audit.json", output=tmp_path / "run")
+    assert raised.value is failure

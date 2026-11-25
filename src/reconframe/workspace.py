@@ -27,6 +27,19 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def require_reconstruction_photos(image_count: int) -> None:
+    if image_count < 2:
+        raise WorkspaceError(f"Reconstruction requires at least two usable photographs. Found {image_count}.")
+
+
+def verify_reconstruction_photo_count(root: Path, run: dict[str, Any]) -> None:
+    manifest_path = root / run.get("artifacts", {}).get("input_manifest", "input/manifest.json")
+    if not manifest_path.is_file():
+        raise WorkspaceError("Cannot start reconstruction because the input manifest is missing.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    require_reconstruction_photos(len(manifest["images"]))
+
+
 def build_input_manifest(audit: dict[str, Any]) -> dict[str, Any]:
     failed = [image["relative_path"] for image in audit["images"] if not image.get("decode_success")]
     if failed:
@@ -127,6 +140,10 @@ def prepare_workspace(
         raise WorkspaceError(f"Run directory is non-empty; use --resume to continue: {root}")
     if resume and not run_path.is_file():
         raise WorkspaceError(f"Cannot resume because run.json is missing: {run_path}")
+    if not run_path.is_file():
+        config.validate_fusion_input()
+        if not input_manifest["images"]:
+            raise WorkspaceError("Feature extraction requires at least one usable photograph.")
     # Only the old collapsed zoom groups carry this warning. Existing runs keep their recorded assignments.
     if not run_path.is_file() and any(
         LEGACY_ZOOM_WARNING in group.get("warnings", []) for group in audit["camera_groups"]

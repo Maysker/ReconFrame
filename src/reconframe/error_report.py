@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ GPU_STAGES = {"features", "matching", "patchmatch"}
 LOG_VIEW_BYTES = 256 * 1024
 _ERROR_PREFIX = re.compile(r"^(?P<type>[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Interrupted)?):\s*(?P<message>.*)$", re.DOTALL)
 _LOG_REFERENCE = re.compile(r"\blogs/[\w.\-]+\.log\b")
+_FAILED_COMMAND_LOG = re.compile(r"^COLMAP command '[^']+' failed with exit status -?\d+; see (logs/[\w.\-]+\.log)$")
+_GPU_STAGE_RECORDS = {"features": "feature_extraction", "matching": "matching", "patchmatch": "patchmatch_stereo"}
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -70,6 +73,26 @@ def _allowed_log(run_root: Path, relative: str) -> Path | None:
     return resolved
 
 
+def _failed_validation_log(run_root: Path, stage: str, error: str) -> Path | None:
+    """Associate a legacy validation error with a single command inside its recorded attempt."""
+    try:
+        run = json.loads((run_root / "run.json").read_text(encoding="utf-8"))
+        state_path = run_root / run.get("artifacts", {}).get("stage_state", "state/stages.json")
+        record = json.loads(state_path.read_text(encoding="utf-8"))["stages"][_GPU_STAGE_RECORDS[stage]]
+        if record["status"] != "failed" or record["error"] != error:
+            return None
+        start = datetime.fromisoformat(record["started_at"])
+        finish = datetime.fromisoformat(record["finished_at"])
+        commands = json.loads((run_root / "logs/commands.json").read_text(encoding="utf-8"))["commands"]
+        candidates = [command for command in commands if command["name"].startswith(STAGE_COMMANDS[stage])
+                      and start <= datetime.fromisoformat(command["started_at"]) <= finish]
+        if len(candidates) == 1 and datetime.fromisoformat(candidates[0]["finished_at"]) <= finish:
+            return _allowed_log(run_root, candidates[0]["log"])
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
 def describe_error(error: str | None, stage: str | None, run_root: Path | None) -> dict[str, Any] | None:
     """User-facing description of a stored error string. Categories are only assigned from the exception type or
     from explicit evidence in this stage's COLMAP logs; anything else is reported neutrally."""
@@ -84,8 +107,16 @@ def describe_error(error: str | None, stage: str | None, run_root: Path | None) 
               "technical": error, "error_type": kind, "logs": logs, "stage": stage}
 
     evidence = None
-    if run_root is not None and stage in GPU_STAGES and kind in {"GpuOutOfMemoryError", "DatabaseValidationError", "ColmapError"}:
-        evidence = gpu_out_of_memory_evidence(run_root / path for path in logs)
+    if run_root is not None and stage in GPU_STAGES:
+        evidence_log = None
+        if kind == "DatabaseValidationError":
+            evidence_log = _failed_validation_log(run_root, stage, error)
+        elif kind == "ColmapError" and (match := _FAILED_COMMAND_LOG.fullmatch(message)):
+            relative = match[1]
+            if Path(relative).name.startswith(STAGE_COMMANDS[stage]):
+                evidence_log = _allowed_log(run_root, relative)
+        if evidence_log is not None:
+            evidence = gpu_out_of_memory_evidence([evidence_log])
     if kind == "GpuOutOfMemoryError" or evidence:
         report.update(category="gpu_out_of_memory", title=f"{label} ran out of GPU memory",
                       advice="Choose a less demanding preset (Fast or Balanced), or lower the image size with Custom, "

@@ -35,7 +35,7 @@ from ..sparse_review import (
     generate_sparse_preview, sparse_model_detail, sparse_preview_data_path,
     sparse_preview_metadata, sparse_review_summary,
 )
-from ..workspace import prepare_workspace
+from ..workspace import prepare_workspace, require_reconstruction_photos, verify_reconstruction_photo_count
 from .workflow import DIAGNOSTIC_ARTIFACTS, STAGES, STATE_KEYS, workflow_status
 
 
@@ -170,6 +170,8 @@ class ReconFrameService:
             )
             preset = selection["preset"]
         config = config_with_runtime(reconstruction_config_dict(config), runtime)
+        require_reconstruction_photos(sum(bool(image.get("decode_success")) for image in audit["images"]))
+        config.validate_fusion_input()
         colmap = colmap_preflight(runtime.colmap.executable)
         root, run, _manifest = prepare_workspace(
             run_directory,
@@ -366,6 +368,7 @@ class ReconFrameService:
     def start_reconstruction(self, *, resume: bool = False) -> dict[str, Any]:
         root = self._root()
         run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+        verify_reconstruction_photo_count(root, run)
         requested_name = run.get("artifacts", {}).get("requested_config")
         if requested_name and (root / requested_name).is_file():
             config = load_run_config(root, run["artifacts"])

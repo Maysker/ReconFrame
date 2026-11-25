@@ -39,6 +39,10 @@ def pair_id_to_image_ids(pair_id: int) -> tuple[int, int]:
     return image_id1, image_id2
 
 
+def _connect_read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
+
+
 def copy_database_snapshot(source: Path, destination: Path) -> None:
     """Create a consistent standalone SQLite snapshot without relying on WAL sidecars."""
     if destination.exists():
@@ -46,7 +50,7 @@ def copy_database_snapshot(source: Path, destination: Path) -> None:
     source_connection: sqlite3.Connection | None = None
     destination_connection: sqlite3.Connection | None = None
     try:
-        source_connection = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+        source_connection = _connect_read_only(source)
         destination_connection = sqlite3.connect(destination)
         source_connection.backup(destination_connection)
         destination_connection.execute("PRAGMA journal_mode=DELETE")
@@ -83,7 +87,7 @@ def validate_feature_database(
     if not database_path.is_file():
         raise DatabaseValidationError(f"COLMAP database is missing: {database_path}")
     try:
-        connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+        connection = _connect_read_only(database_path)
         cameras = connection.execute("SELECT camera_id, model, width, height FROM cameras").fetchall()
         images = connection.execute("SELECT image_id, name, camera_id FROM images ORDER BY name").fetchall()
         keypoints = dict(connection.execute("SELECT image_id, rows FROM keypoints").fetchall())
@@ -156,7 +160,7 @@ def validate_matching_database(
 ) -> dict[str, Any]:
     feature_summary = validate_feature_database(database_path, input_manifest, config)
     try:
-        connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+        connection = _connect_read_only(database_path)
         images = connection.execute("SELECT image_id, name FROM images ORDER BY image_id").fetchall()
         raw_records = connection.execute(
             "SELECT pair_id, rows, cols, length(data) FROM matches ORDER BY pair_id"

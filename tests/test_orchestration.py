@@ -10,7 +10,7 @@ import pytest
 
 import reconframe.application.service as service_module
 from reconframe.application import ReconFrameService
-from reconframe.errors import JobConflictError, PipelineReviewRequired
+from reconframe.errors import JobConflictError, PipelineReviewRequired, WorkspaceError
 from reconframe.execution import check_cancelled
 from reconframe.jobs import JobController
 from reconframe.orchestration import PIPELINE_STAGES, ReconstructionOrchestrator, note_model_selection, pipeline_state
@@ -20,15 +20,37 @@ from reconframe.server import LocalApiServer, WEB_ROOT
 def _run(root: Path) -> Path:
     (root / "state").mkdir(parents=True)
     (root / "diagnostics").mkdir()
+    (root / "input").mkdir()
+    (root / "input/manifest.json").write_text(json.dumps({"images": [
+        {"relative_path": "one.jpg"}, {"relative_path": "two.jpg"},
+    ]}))
     (root / "run.json").write_text(json.dumps({
         "status": "created", "source_root": str(root / "images"),
         "artifacts": {
             "stage_state": "state/stages.json", "pipeline_state": "state/pipeline.json",
             "sparse_diagnostics": "diagnostics/sparse.json", "point_cloud": "outputs/cloud.ply",
+            "input_manifest": "input/manifest.json",
         },
     }))
     (root / "state/stages.json").write_text(json.dumps({"schema_version": 1, "stages": {}}))
     return root
+
+
+@pytest.mark.parametrize("image_count", [0, 1])
+def test_start_and_resume_reject_insufficient_frozen_inputs(tmp_path: Path, image_count: int) -> None:
+    root = _run(tmp_path / "run")
+    manifest = root / "input/manifest.json"
+    images = json.loads(manifest.read_text())["images"][:image_count]
+    manifest.write_text(json.dumps({"images": images}))
+    service = ReconFrameService()
+    assert service.open_run(root)["run_directory"] == str(root)
+    for resume in (False, True):
+        with pytest.raises(WorkspaceError, match="at least two usable photographs"):
+            service.start_reconstruction(resume=resume)
+        with pytest.raises(WorkspaceError, match="at least two usable photographs"):
+            ReconstructionOrchestrator(root).run(resume=resume)
+    assert service.jobs.snapshot()["active_job"] is None
+    assert not (root / "state/pipeline.json").exists()
 
 
 def _operations(root: Path, calls: list[str], *, selected: str | None = "0") -> dict[str, object]:

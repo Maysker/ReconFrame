@@ -482,9 +482,12 @@ function renderAudit(value) {
   const counts=value.counts, summary=value.summary;
   const groupLabels=new Map(value.camera_groups.map((group,index)=>[group.group_id,`Camera group ${index+1}`]));
   $('auditBadge').textContent=statusText(value.status); $('auditMessage').textContent=value.message;
-  const unsafe=counts.decode_failures>0 || value.verification?.status==='failed';
+  const reason=counts.decode_failures>0 ? ' Reconstruction requires every audited image to decode successfully.'
+    : value.verification?.status==='failed' ? ' Source files must match the audit before reconstruction can start.'
+    : counts.decoded_images<2 ? ' Reconstruction requires at least two usable photographs.' : '';
+  const unsafe=Boolean(reason);
   $('continueSetup').disabled=unsafe; auditReady=!unsafe;
-  if(unsafe) $('auditMessage').textContent+=counts.decode_failures>0?' Reconstruction requires every audited image to decode successfully.':' Source files must match the audit before reconstruction can start.';
+  if(unsafe) $('auditMessage').textContent+=reason;
   $('auditSummary').replaceChildren(
     auditStat('Discovered',formatNumber(counts.discovered_images)), auditStat('Decoded',formatNumber(counts.decoded_images)),
     auditStat('Unreadable',formatNumber(counts.decode_failures)), auditStat('Resolutions',formatNumber(summary.resolutions.length)),

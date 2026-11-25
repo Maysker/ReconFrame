@@ -19,7 +19,7 @@ from reconframe.server import LocalApiServer, WEB_ROOT
 from reconframe.workspace import prepare_workspace
 
 
-def _audit(source: Path) -> dict[str, object]:
+def _audit(source: Path, *, image_count: int = 1) -> dict[str, object]:
     image = {
         "relative_path": "one.jpg", "decode_success": True, "sha256": "a" * 64,
         "file_size_bytes": 1200, "width": 4000, "height": 3000,
@@ -27,9 +27,10 @@ def _audit(source: Path) -> dict[str, object]:
         "proposed_camera_group": "camera-1",
         "exif": {"camera_make": "Example", "camera_model": "Camera", "lens_model": "Prime"},
     }
+    images = [image, {**image, "relative_path": "two.jpg"}][:image_count]
     return {
-        "schema_version": 1, "source_root": str(source), "images": [image],
-        "camera_groups": [{"group_id": "camera-1", "images": ["one.jpg"]}],
+        "schema_version": 1, "source_root": str(source), "images": images,
+        "camera_groups": [{"group_id": "camera-1", "images": [item["relative_path"] for item in images]}] if images else [],
     }
 
 
@@ -43,6 +44,57 @@ def _request(url: str, path: str, body: dict[str, object] | None = None) -> tupl
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
+
+
+@pytest.mark.parametrize("mode, bytes_per_pixel", [("photometric", 16), ("geometric", 32)])
+@pytest.mark.parametrize("dense_limit, patch_limit", [(800, 1600), (1600, 800)])
+def test_custom_map_storage_uses_both_limits(tmp_path, mode, bytes_per_pixel, dense_limit, patch_limit) -> None:
+    custom = {"dense": {"max_image_size": dense_limit},
+              "patch_match": {"max_image_size": patch_limit, "consistency_mode": mode}}
+    preview = setup_support.setup_preview(
+        _audit(tmp_path / "images"), "Custom", custom, tmp_path,
+        runtime_resources={"colmap": {"available": False}, "gpu": {}},
+    )
+    assert preview["resources"]["raw_depth_normal_data_scale_bytes"] == 800 * 600 * bytes_per_pixel
+    assert "Approximate map payload" in preview["resources"]["storage_note"]
+
+
+@pytest.mark.parametrize("image_count", [0, 1])
+def test_create_full_run_rejects_insufficient_audited_photos(tmp_path, monkeypatch, image_count) -> None:
+    source = tmp_path / "images"
+    source.mkdir()
+    audit_path = tmp_path / "audit.json"
+    audit_path.write_text(json.dumps(_audit(source, image_count=image_count)))
+    monkeypatch.setattr(service_module, "verify_audit", lambda _path: None)
+    output = tmp_path / "run"
+    with pytest.raises(WorkspaceError, match=f"at least two usable photographs. Found {image_count}"):
+        ReconFrameService().create_run(image_directory=source, audit_path=audit_path, run_directory=output)
+    assert not output.exists()
+
+
+def test_incompatible_fusion_is_refused_for_new_runs_but_frozen_config_is_readable(tmp_path: Path) -> None:
+    requested = {"patch_match": {"consistency_mode": "photometric"}, "fusion": {"input_type": "geometric"}}
+    with pytest.raises(ConfigurationError, match="Geometric fusion requires geometric PatchMatch"):
+        ReconFrameService().validate_custom(requested)
+    assert ReconFrameService().validate_custom({"patch_match": {"consistency_mode": "geometric"},
+                                                "fusion": {"input_type": "photometric"}})["valid"]
+
+    audit = _audit(tmp_path / "images", image_count=2)
+    audit_path = tmp_path / "audit.json"
+    audit_path.write_text(json.dumps(audit))
+    config = resolve_preset("Custom", requested)["configuration"]
+    with pytest.raises(ConfigurationError, match="Geometric fusion requires geometric PatchMatch"):
+        prepare_workspace(tmp_path / "new", audit_path=audit_path, audit=audit, config=config, resume=False)
+    assert not (tmp_path / "new").exists()
+
+    root, run, _manifest = prepare_workspace(tmp_path / "old", audit_path=audit_path, audit=audit,
+                                              config=ReconstructionConfig(), resume=False)
+    config_path = root / run["artifacts"]["requested_config"]
+    config_path.write_text(json.dumps(requested))
+    before = config_path.read_bytes()
+    assert load_run_config(root, run["artifacts"]).fusion.input_type == "geometric"
+    assert ReconFrameService().open_run(root)["requested_configuration"] == requested
+    assert config_path.read_bytes() == before
 
 
 def test_versioned_presets_and_balanced_exact_validated_definition() -> None:
@@ -152,7 +204,7 @@ def test_setup_preview_reports_dataset_effective_resources(tmp_path: Path, monke
         "dense_working_resolution": 3200, "matching_strategy": "exhaustive",
         "patchmatch_consistency_mode": "geometric",
     }
-    assert preview["resources"]["raw_depth_normal_data_scale_bytes"] > 0
+    assert preview["resources"]["raw_depth_normal_data_scale_bytes"] == 3200 * 2400 * 32
     assert preview["resources"]["colmap"] == {
         "available": True, "message": None, "cuda": True, "executable": "/tools/colmap", "version": "4.2.0",
         "banner": "COLMAP 4.2.0 (with CUDA)", "sha256": "hash", "source": "configured",
@@ -210,7 +262,7 @@ def test_reconstruction_start_refuses_unavailable_colmap_before_job_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = tmp_path / "images"; source.mkdir()
-    audit = _audit(source)
+    audit = _audit(source, image_count=2)
     audit_path = tmp_path / "audit.json"; audit_path.write_text(json.dumps(audit))
     choice = resolve_preset("Fast")
     root, _run, _manifest = prepare_workspace(
@@ -231,7 +283,7 @@ def test_reconstruction_start_refuses_unavailable_colmap_before_job_launch(
 
 def test_reconstruction_start_refuses_colmap_without_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "images"; source.mkdir()
-    audit = _audit(source)
+    audit = _audit(source, image_count=2)
     audit_path = tmp_path / "audit.json"; audit_path.write_text(json.dumps(audit))
     choice = resolve_preset("Fast")
     root, _run, _manifest = prepare_workspace(
@@ -251,7 +303,7 @@ def test_reconstruction_start_accepts_successful_explicit_preflight(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = tmp_path / "images"; source.mkdir()
-    audit = _audit(source)
+    audit = _audit(source, image_count=2)
     audit_path = tmp_path / "audit.json"; audit_path.write_text(json.dumps(audit))
     configuration = ReconstructionConfig().to_dict(); configuration["colmap"]["executable"] = "/configured/colmap"
     choice = resolve_preset("Custom", configuration)
@@ -283,7 +335,7 @@ def test_named_preset_runtime_selection_is_independent_and_persisted(
     preset_name: str, explicit: str | None, source: str,
 ) -> None:
     image_root = tmp_path / "images"; image_root.mkdir()
-    audit_path = tmp_path / "audit.json"; audit_path.write_text(json.dumps(_audit(image_root)))
+    audit_path = tmp_path / "audit.json"; audit_path.write_text(json.dumps(_audit(image_root, image_count=2)))
     monkeypatch.setattr(service_module, "verify_audit", lambda _path: None)
     seen: list[str | None] = []
     monkeypatch.setattr(service_module, "colmap_preflight", lambda requested: (
@@ -371,7 +423,7 @@ def test_setup_api_presets_preview_validation_and_ui(tmp_path: Path, monkeypatch
     monkeypatch.setattr(setup_support, "gpu_inventory", lambda: {"available": False, "gpus": [], "message": "none"})
     audit_path = tmp_path / "audit.json"
     image_root = tmp_path / "images"; image_root.mkdir()
-    audit_path.write_text(json.dumps(_audit(image_root)))
+    audit_path.write_text(json.dumps(_audit(image_root, image_count=2)))
     monkeypatch.setattr(service_module, "verify_audit", lambda _path: None)
     monkeypatch.setattr(service_module, "colmap_preflight", lambda requested: {
         "available": True, "message": None, "executable": requested or "/path/colmap",

@@ -63,6 +63,7 @@ def extract_features(
     if attempt_database.exists():
         raise ReconFrameError(f"Refusing to overwrite existing attempt database: {attempt_database}")
     runner = CommandRunner(root)
+    command_log_start = None
     try:
         for index, group in enumerate(input_manifest["camera_groups"], start=1):
             image_list = root / group["image_list"]
@@ -73,14 +74,22 @@ def extract_features(
                 image_path=source,
                 image_list_path=image_list,
             )
+            command_log_start = len(getattr(runner, "session_logs", ()))
             runner.run(command, f"feature_extraction_group_{index:04d}")
+            command_log_start = None
         details = validate_feature_database(attempt_database, input_manifest, config)
         check_cancelled()
         os.replace(attempt_database, database)
         details = validate_feature_database(database, input_manifest, config)
         stages.complete("feature_extraction", ["colmap/database.db"], details)
     except BaseException as caught:
-        error = classify_gpu_failure(caught, getattr(runner, "session_logs", ()), "Feature extraction")
+        logs = getattr(runner, "session_logs", ())
+        if command_log_start is not None:
+            logs = logs[command_log_start:]
+        elif len(logs) != 1:
+            # A validation failure across several groups does not identify the responsible command.
+            logs = ()
+        error = classify_gpu_failure(caught, logs, "Feature extraction")
         stages.fail("feature_extraction", error)
         run.update(status=outcome_status(error), updated_at=_now(), last_error=f"{type(error).__name__}: {error}")
         write_json(root / "run.json", run)

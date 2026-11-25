@@ -88,9 +88,11 @@ def setup_preview(
     existing = next((parent for parent in (target, *target.parents) if parent.exists()), Path("/"))
     disk = shutil.disk_usage(existing)
     maximum = int(resolved["dense"]["max_image_size"])
-    # Two float maps (depth + 3-channel normal) give a deterministic raw-data scale,
-    # not a prediction of final compressed workspace size or runtime.
-    raw_map_bytes = sum(_scaled_pixels(int(i["width"]), int(i["height"]), maximum) * 16 for i in decoded)
+    patch_match = resolved["patch_match"]
+    map_maximum = min(maximum, int(patch_match["max_image_size"]))
+    # Each pass writes float32 depth and three float32 normal channels. Geometric keeps both passes.
+    bytes_per_pixel = 32 if patch_match["consistency_mode"] == "geometric" else 16
+    raw_map_bytes = sum(_scaled_pixels(int(i["width"]), int(i["height"]), map_maximum) for i in decoded) * bytes_per_pixel
     return {
         "preset": resolution["preset"],
         "requested_configuration": resolution["requested_configuration"],
@@ -116,6 +118,7 @@ def setup_preview(
             "gpu": resources["gpu"],
             "disk": {"path": str(existing), "free_bytes": disk.free, "total_bytes": disk.total},
             "raw_depth_normal_data_scale_bytes": raw_map_bytes,
-            "storage_note": "Raw depth/normal data scale only; actual workspace size varies with reconstruction coverage and COLMAP storage.",
+            "storage_note": "Approximate map payload only. Undistorted dimensions and registration coverage may differ. "
+                            "Workspace copies and other outputs are additional. This figure does not estimate RAM or VRAM.",
         },
     }

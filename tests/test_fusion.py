@@ -153,8 +153,17 @@ def test_fusion_requires_patchmatch_and_selected_mode_maps(tmp_path: Path) -> No
         validate_fusion_maps(run / "colmap/dense-stereo", patch, "photometric")
 
 
-def test_fusion_isolated_promotion_diagnostics_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    run = _patch_ready(tmp_path / "run")
+@pytest.mark.parametrize("requested_input", [None, "photometric"])
+def test_fusion_isolated_promotion_diagnostics_and_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested_input: str | None,
+) -> None:
+    run = _patch_ready(tmp_path / "run", add_photometric=requested_input == "photometric")
+    if requested_input is not None:
+        config_path = run / "config/requested.json"
+        configuration = json.loads(config_path.read_text())
+        configuration["fusion"]["input_type"] = requested_input
+        config_path.write_text(json.dumps(configuration))
+    input_type = requested_input or "geometric"
     _installation(monkeypatch)
     calls = 0
 
@@ -164,6 +173,7 @@ def test_fusion_isolated_promotion_diagnostics_and_resume(tmp_path: Path, monkey
             nonlocal calls
             calls += 1
             assert name == "stereo_fusion"
+            assert command[command.index("--input_type") + 1] == input_type
             workspace = Path(command[command.index("--workspace_path") + 1])
             output = Path(command[command.index("--output_path") + 1])
             assert workspace == run / "colmap/dense-stereo"
@@ -177,7 +187,7 @@ def test_fusion_isolated_promotion_diagnostics_and_resume(tmp_path: Path, monkey
     dense = result["dense"]
     assert result["status"] == "complete"
     assert dense["point_count"] == 2
-    assert dense["fusion_input_type"] == "geometric"
+    assert dense["fusion_input_type"] == input_type
     assert dense["input_image_count"] == 2
     assert dense["output_artifact"] == "outputs/cloud.ply"
     assert (run / "outputs/cloud.ply").is_file()

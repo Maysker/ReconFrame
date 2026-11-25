@@ -16,6 +16,17 @@ def test_cli_audit(tmp_path: Path, capsys) -> None:
     assert '"decoded_images": 1' in capsys.readouterr().out
 
 
+def test_empty_standalone_extraction_is_rejected(tmp_path: Path, capsys) -> None:
+    source = tmp_path / "images"
+    source.mkdir()
+    audit = tmp_path / "audit"
+    assert main(["audit", str(source), "--output", str(audit)]) == 0
+    output = tmp_path / "run"
+    assert main(["extract-features", str(source), "--audit", str(audit / "audit.json"), "--output", str(output)]) == 2
+    assert "at least one usable photograph" in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_cli_matching_prints_concise_summary(tmp_path: Path, capsys, monkeypatch) -> None:
     run = tmp_path / "run"
     result = {

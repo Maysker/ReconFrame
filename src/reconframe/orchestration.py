@@ -15,6 +15,7 @@ from .metric import run_metric_calibration
 from .patchmatch import run_patchmatch
 from .sparse import reconstruct_sparse
 from .util.json_io import write_json
+from .workspace import verify_reconstruction_photo_count
 
 
 PIPELINE_STAGES = ("features", "matching", "sparse", "dense_preparation", "patchmatch", "fusion", "metric")
@@ -135,6 +136,7 @@ class ReconstructionOrchestrator:
             state["elapsed_seconds"] = float(state.get("elapsed_seconds", 0.0)) + _seconds(active)
 
     def run(self, *, resume: bool) -> dict[str, Any]:
+        verify_reconstruction_photo_count(self.root, self.manifest)
         state = pipeline_state(self.root)
         state.pop("total_elapsed_seconds", None)
         if not resume and state["status"] not in {"idle"}:

@@ -30,8 +30,11 @@ def _run(tmp_path: Path, *, stage_error: str | None, stage: str = "feature_extra
     if log_text is not None:
         (root / log).write_text(log_text)
     (root / "logs/commands.json").write_text(json.dumps({"schema_version": 1, "commands": [
-        {"name": log_name, "attempt": 1, "log": log, "exit_status": 0}]}))
+        {"name": log_name, "attempt": 1, "log": log, "exit_status": 0,
+         "started_at": "2026-10-24T18:13:03+00:00", "finished_at": "2026-10-24T18:13:12+00:00"}]}))
     stages = {stage: {"status": "failed", "attempt": 1, "error": stage_error}} if stage_error else {}
+    if stage_error:
+        stages[stage].update(started_at="2026-10-24T18:13:02+00:00", finished_at="2026-10-24T18:13:13+00:00")
     (root / "state/stages.json").write_text(json.dumps({"schema_version": 1, "stages": stages}))
     (root / "state/pipeline.json").write_text(json.dumps({"schema_version": 1, "status": pipeline_status, "current_stage": current,
                                                           "next_stage": current, "completed_stages": [], "error": stage_error,
@@ -58,6 +61,39 @@ def test_validation_error_without_log_evidence_is_not_called_out_of_memory(tmp_p
     assert report["category"] == "invalid_result"
     assert report["title"] == "Feature extraction did not produce a valid result: 48 images missing"
     assert "Open the log" in report["advice"]
+
+
+@pytest.mark.parametrize("category, log_text", [("colmap_failed", "std::bad_alloc\n"), ("gpu_out_of_memory", SIFTGPU_LOG)])
+def test_command_failure_uses_its_own_log(tmp_path: Path, category: str, log_text: str) -> None:
+    failed = "logs/feature_extraction_group_0002.attempt-02.log"
+    error = f"ColmapError: COLMAP command 'feature_extraction_group_0002' failed with exit status 1; see {failed}"
+    root = _run(tmp_path, stage_error=error)
+    (root / failed).write_text(log_text)
+    report = describe_error(error, "features", root)
+    assert report["category"] == category
+    assert report["logs"] == [failed, "logs/feature_extraction_group_0001.attempt-01.log"]
+
+
+@pytest.mark.parametrize("have_current_window", [False, True])
+def test_legacy_validation_needs_evidence_from_the_failed_attempt(tmp_path: Path, have_current_window: bool) -> None:
+    root = _run(tmp_path, stage_error=LONG_VALIDATION)
+    stages = root / "state/stages.json"
+    state = json.loads(stages.read_text())
+    current = state["stages"]["feature_extraction"]
+    current["attempt"] = 2
+    current["started_at"] = "2026-10-24T18:15:00+00:00" if have_current_window else None
+    current["finished_at"] = "2026-10-24T18:16:00+00:00"
+    commands_path = root / "logs/commands.json"
+    commands = json.loads(commands_path.read_text())
+    current_log = "logs/feature_extraction_group_0002.attempt-02.log"
+    (root / current_log).write_text("Killed\n")
+    commands["commands"].append({"name": "feature_extraction_group_0002", "attempt": 2, "log": current_log,
+                                 "started_at": "2026-10-24T18:15:01+00:00", "finished_at": "2026-10-24T18:15:30+00:00"})
+    commands_path.write_text(json.dumps(commands))
+    stages.write_text(json.dumps(state))
+    report = describe_error(LONG_VALIDATION, "features", root)
+    assert report["category"] == "invalid_result"
+    assert "logs/feature_extraction_group_0001.attempt-01.log" in report["logs"]
 
 
 @pytest.mark.skipif(

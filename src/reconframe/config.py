@@ -217,6 +217,10 @@ class ReconstructionConfig:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
                 raise ConfigurationError(f"fusion.{name} must be positive")
 
+    def validate_fusion_input(self) -> None:
+        if self.patch_match.consistency_mode == "photometric" and self.fusion.input_type == "geometric":
+            raise ConfigurationError("Geometric fusion requires geometric PatchMatch. Choose photometric fusion or geometric PatchMatch.")
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 

@@ -9,7 +9,7 @@ import pytest
 import reconframe.matching as matching_module
 from reconframe.colmap import ColmapInstallation
 from reconframe.config import ReconstructionConfig
-from reconframe.database import image_ids_to_pair_id, validate_matching_database
+from reconframe.database import copy_database_snapshot, image_ids_to_pair_id, validate_feature_database, validate_matching_database
 from reconframe.errors import ColmapError, DatabaseValidationError, WorkspaceError
 from reconframe.matching import run_matching
 from reconframe.util.hashing import sha256_file
@@ -140,6 +140,38 @@ def test_matching_validation_and_connectivity_diagnostics(tmp_path: Path) -> Non
     assert summary["sqlite_integrity"] == "ok"
     assert summary["per_image_connectivity"][0]["raw_matched_image_ids"] == [2]
     assert summary["per_image_connectivity"][1]["verified_image_ids"] == [1]
+
+
+def test_database_validation_and_snapshot_encode_file_uri(tmp_path: Path, monkeypatch) -> None:
+    directory = tmp_path / "run #1 ? %20"
+    directory.mkdir()
+    monkeypatch.chdir(tmp_path)
+    source = Path(directory.name, "features #? %23.db")
+    destination = Path(directory.name, "snapshot #? %.db")
+    _database(source, raw_rows=7, verified_rows=5)
+    before = source.read_bytes()
+    config = ReconstructionConfig()
+    assert validate_feature_database(source, _manifest(), config)["image_count"] == 2
+    assert validate_matching_database(source, _manifest(), config)["geometrically_verified_pair_count"] == 1
+    copy_database_snapshot(source, destination)
+    assert validate_matching_database(destination, _manifest(), config)["total_verified_inliers"] == 5
+    with pytest.raises(FileExistsError):
+        copy_database_snapshot(source, destination)
+    assert source.read_bytes() == before
+    missing = directory / "missing #?.db"
+    with pytest.raises(sqlite3.OperationalError):
+        copy_database_snapshot(missing, directory / "absent snapshot.db")
+    assert set(directory.iterdir()) == {tmp_path / source, tmp_path / destination}
+
+
+def test_matching_refuses_single_photo_before_invoking_colmap(tmp_path: Path, monkeypatch) -> None:
+    run = _run_directory(tmp_path / "run")
+    manifest = _manifest()
+    manifest["images"].pop()
+    (run / "input/manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(matching_module, "discover_colmap", lambda *_: pytest.fail("must reject before COLMAP"))
+    with pytest.raises(WorkspaceError, match="at least two usable photographs"):
+        run_matching(run_directory=run)
 
 
 def test_matching_validation_rejects_missing_matches(tmp_path: Path) -> None:

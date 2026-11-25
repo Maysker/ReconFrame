@@ -30,6 +30,25 @@ def _run_node(lines: list[str]) -> dict[str, object]:
 
 
 @needs_node
+def test_photo_intake_requires_two_decoded_images() -> None:
+    result = _run_node([
+        "const elements={}; const $=id=>elements[id]??={replaceChildren(){},replaceWith(){}};",
+        "let auditReady=false; const statusText=String, formatNumber=String, auditStat=()=>{}, definitionList=()=>({}), coverage=()=>{}, distribution=()=>{};",
+        _function_source("renderAudit"),
+        "const summary={resolutions:[],cameras:[],focal_lengths_mm:[],diagnostics:{}};",
+        "const result=[0,1,2].map(decoded_images=>{renderAudit({counts:{decoded_images,decode_failures:0},summary,"
+        "camera_groups:[],exact_duplicate_groups:[],warnings:[],images:[],message:'Audit completed'});"
+        "return [$('continueSetup').disabled,auditReady,$('auditMessage').textContent];});",
+        "process.stdout.write(JSON.stringify({result}));",
+    ])
+    assert result["result"] == [
+        [True, False, "Audit completed Reconstruction requires at least two usable photographs."],
+        [True, False, "Audit completed Reconstruction requires at least two usable photographs."],
+        [False, True, "Audit completed"],
+    ]
+
+
+@needs_node
 def test_late_audit_response_cannot_cross_photo_selection_generation() -> None:
     result = _run_node([
         "(async()=>{",

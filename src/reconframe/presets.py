@@ -124,8 +124,10 @@ def resolve_preset_for_new_run(name: str, custom_configuration: dict[str, Any] |
             f"The {name} preset is not offered for new reconstructions in this release. "
             "Choose Fast or Balanced, or enter the settings explicitly with Custom."
         )
-    return resolve_preset(name, custom_configuration)
+    selection = resolve_preset(name, custom_configuration)
+    selection["configuration"].validate_fusion_input()
+    return selection
 
 
 def validate_custom_configuration(value: dict[str, Any]) -> dict[str, Any]:
-    return resolve_preset("Custom", value)
+    return resolve_preset_for_new_run("Custom", value)

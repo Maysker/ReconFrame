@@ -19,7 +19,7 @@ from .gpu_memory import classify_gpu_failure
 from .runner import CommandRunner
 from .stages import StageStore
 from .util.json_io import write_json
-from .workspace import record_resolved_environment
+from .workspace import record_resolved_environment, require_reconstruction_photos
 
 
 def _now() -> str:
@@ -45,6 +45,7 @@ def run_matching(*, run_directory: Path, resume: bool = False) -> dict[str, Any]
     stages = StageStore(state_path)
     if not stages.completed("feature_extraction", (database,)):
         raise WorkspaceError("Matching requires a completed feature_extraction stage")
+    require_reconstruction_photos(len(input_manifest["images"]))
     feature_details = validate_feature_database(database, input_manifest, config)
 
     installation = discover_colmap(config.colmap.executable)
