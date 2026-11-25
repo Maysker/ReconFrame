@@ -10,8 +10,9 @@ import reconframe.dense as dense_module
 from reconframe.colmap import ColmapInstallation
 from reconframe.config import ReconstructionConfig
 from reconframe.dense import prepare_dense_workspace, validate_dense_workspace
-from reconframe.errors import SparseModelError, WorkspaceError
+from reconframe.errors import SparseModelError, VerificationError, WorkspaceError
 from reconframe.sparse_model import analyze_sparse_root
+from reconframe.util.hashing import sha256_file
 
 
 def _write_model(path: Path, images: list[tuple[int, str]], *, dimensions: tuple[int, int]) -> None:
@@ -53,7 +54,11 @@ def _run(root: Path, *, models: list[list[str]] | None = None, selected: str | N
     (root / "run.json").write_text(json.dumps({"schema_version": 1, "status": "sparse_complete", "artifacts": artifacts}), encoding="utf-8")
     (root / "config/requested.json").write_text(json.dumps(ReconstructionConfig().to_dict()), encoding="utf-8")
     all_names = sorted({name for model in models for name in model})
-    manifest = {"schema_version": 1, "source_root": str(source), "images": [{"relative_path": name, "width": 100, "height": 80, "camera_group": "a"} for name in all_names], "camera_groups": [{"group_id": "a", "images": all_names}]}
+    photos = [{"relative_path": name, "width": 100, "height": 80, "camera_group": "a",
+               "file_size_bytes": (source / name).stat().st_size, "sha256": sha256_file(source / name)}
+              for name in all_names]
+    manifest = {"schema_version": 1, "source_root": str(source), "images": photos,
+                "camera_groups": [{"group_id": "a", "images": all_names}]}
     (root / "input/manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     for index, names in enumerate(models):
         _write_model(root / "colmap/sparse" / str(index), [(all_names.index(name) + 1, name) for name in names], dimensions=(100, 80))
@@ -104,8 +109,35 @@ def test_dense_attempt_promotion_validation_and_resume(tmp_path: Path, monkeypat
     class ForbiddenRunner:
         def __init__(self, _root: Path): raise AssertionError("resume must not rerun undistorter")
     monkeypatch.setattr(dense_module, "CommandRunner", ForbiddenRunner)
+    (run / "source/one.jpg").unlink()
     assert prepare_dense_workspace(run_directory=run, resume=True)["status"] == "dense_workspace_ready"
     assert calls == 1
+
+
+@pytest.mark.parametrize("change", ["replace", "missing"])
+def test_fresh_dense_attempt_verifies_selected_originals_before_colmap(tmp_path, monkeypatch, change) -> None:
+    run = _run(tmp_path / "run")
+    original = run / "source/one.jpg"
+    manifest = run / "input/manifest.json"
+    manifest_before = manifest.read_bytes()
+
+    def forbidden_discovery(_explicit):
+        pytest.fail("A changed photo must be detected before invoking COLMAP")
+
+    monkeypatch.setattr(dense_module, "discover_colmap", forbidden_discovery)
+    if change == "replace":
+        old_size = original.stat().st_size
+        Image.new("RGB", (100, 80), (4, 5, 6)).save(original)
+        assert original.stat().st_size == old_size
+        message = "SHA-256 changed for selected photo: one.jpg"
+    else:
+        original.unlink()
+        message = "Could not verify selected photo one.jpg"
+
+    with pytest.raises(VerificationError, match=message):
+        prepare_dense_workspace(run_directory=run)
+    assert manifest.read_bytes() == manifest_before
+    assert not list((run / "colmap").glob("dense-attempt-*"))
 
 
 def test_dense_validation_rejects_missing_image_and_corrupt_model(tmp_path: Path) -> None:
@@ -150,6 +182,7 @@ def test_interrupted_dense_promotion_recovers_without_command(tmp_path: Path, mo
     class ForbiddenRunner:
         def __init__(self, _root: Path): raise AssertionError("recovery must not run command")
     monkeypatch.setattr(dense_module, "CommandRunner", ForbiddenRunner)
+    (run / "source/one.jpg").unlink()
     result = prepare_dense_workspace(run_directory=run, resume=True)
     assert result["status"] == "dense_workspace_ready"
     assert json.loads((run / "state/dense-promotion.json").read_text())["status"] == "complete"
@@ -165,6 +198,7 @@ def test_dense_resume_refuses_sparse_selection_mismatch(tmp_path: Path, monkeypa
             _workspace(output, ["one.jpg"])
             return output
     monkeypatch.setattr(dense_module, "CommandRunner", Runner)
+    (run / "source/two.jpg").unlink()  # Only model 0 will supply originals to COLMAP.
     prepare_dense_workspace(run_directory=run)
     sparse_path, poses_path = run / "diagnostics/sparse.json", run / "diagnostics/camera_poses.json"
     sparse, poses = json.loads(sparse_path.read_text()), json.loads(poses_path.read_text())

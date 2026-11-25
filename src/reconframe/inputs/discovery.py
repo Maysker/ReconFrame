@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from stat import S_ISREG
+
+from reconframe.errors import AuditError
 
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"})
@@ -18,6 +21,10 @@ class ImageCandidate:
     discovery_error: str | None = None
 
 
+def _raise_scan_error(error: OSError) -> None:
+    raise AuditError(f"Could not scan photo directory {error.filename!r}: {error.strerror or error}") from error
+
+
 def discover_images(source_root: Path) -> list[ImageCandidate]:
     """Discover supported images deterministically without following directories through symlinks."""
     root = source_root.expanduser().resolve(strict=True)
@@ -26,7 +33,7 @@ def discover_images(source_root: Path) -> list[ImageCandidate]:
 
     records: list[dict[str, object]] = []
     physical_files: dict[tuple[int, int], dict[str, object]] = {}
-    for directory, subdirectories, filenames in os.walk(root, followlinks=False):
+    for directory, subdirectories, filenames in os.walk(root, onerror=_raise_scan_error, followlinks=False):
         subdirectories.sort(key=str.casefold)
         for filename in sorted(filenames, key=str.casefold):
             path = Path(directory) / filename
@@ -48,6 +55,8 @@ def discover_images(source_root: Path) -> list[ImageCandidate]:
                     )
                     continue
                 stat = path.stat()
+                if not S_ISREG(stat.st_mode):
+                    raise OSError("Photo candidate is not a regular file")
                 identity = (stat.st_dev, stat.st_ino)
             except OSError as error:
                 records.append(

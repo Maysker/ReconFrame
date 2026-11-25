@@ -12,6 +12,7 @@ from PIL import Image
 from .colmap import discover_colmap, image_undistorter_command
 from .errors import SparseModelError, WorkspaceError
 from .execution import check_cancelled, outcome_status
+from .inputs.verification import verify_selected_originals
 from .runner import CommandRunner
 from .sparse import _load_run, _validate_diagnostics
 from .sparse_model import analyze_model, analyze_sparse_root
@@ -120,16 +121,22 @@ def prepare_dense_workspace(*, run_directory: Path, resume: bool = False) -> dic
     if selected_sparse is None:
         raise SparseModelError(f"Selected sparse model {selected!r} is missing")
 
-    installation = discover_colmap(config.colmap.executable)
-    record_resolved_environment(root, artifacts, config, installation)
-
     artifacts.setdefault("dense", "colmap/dense")
     artifacts.setdefault("dense_workspace_diagnostics", "diagnostics/dense_workspace.json")
     run["artifacts"] = artifacts
     canonical = root / artifacts["dense"]
     diagnostics_path = root / artifacts["dense_workspace_diagnostics"]
     promotion_record = root / "state/dense-promotion.json"
-    if stages.completed("dense_preparation", (canonical, diagnostics_path)):
+    completed = stages.completed("dense_preparation", (canonical, diagnostics_path))
+    if not completed:
+        if stages.get("dense_preparation") is not None and not resume:
+            raise WorkspaceError("Dense preparation was already attempted; use --resume to make a new preserved attempt")
+        if not canonical.exists():
+            verify_selected_originals(manifest, selected_sparse["registered_images"])
+
+    installation = discover_colmap(config.colmap.executable)
+    record_resolved_environment(root, artifacts, config, installation)
+    if completed:
         stored = json.loads(diagnostics_path.read_text(encoding="utf-8"))
         if stored.get("selected_sparse_model") != selected:
             raise WorkspaceError(
@@ -142,8 +149,6 @@ def prepare_dense_workspace(*, run_directory: Path, resume: bool = False) -> dic
         run.update(status="dense_workspace_ready", updated_at=_now(), dense_workspace=diagnostics)
         write_json(run_path, run)
         return run
-    if stages.get("dense_preparation") is not None and not resume:
-        raise WorkspaceError("Dense preparation was already attempted; use --resume to make a new preserved attempt")
     if canonical.exists():
         stage = stages.get("dense_preparation") or {}
         record = json.loads(promotion_record.read_text(encoding="utf-8")) if promotion_record.is_file() else {}

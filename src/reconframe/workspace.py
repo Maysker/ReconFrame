@@ -15,6 +15,7 @@ from .config import (
     resolved_config_dict, runtime_config_for, runtime_config_from_dict,
 )
 from .errors import ConfigurationError, WorkspaceError
+from .inputs.camera_groups import LEGACY_ZOOM_WARNING
 from .util.hashing import sha256_file
 from .util.json_io import write_json
 
@@ -126,6 +127,14 @@ def prepare_workspace(
         raise WorkspaceError(f"Run directory is non-empty; use --resume to continue: {root}")
     if resume and not run_path.is_file():
         raise WorkspaceError(f"Cannot resume because run.json is missing: {run_path}")
+    # Only the old collapsed zoom groups carry this warning. Existing runs keep their recorded assignments.
+    if not run_path.is_file() and any(
+        LEGACY_ZOOM_WARNING in group.get("warnings", []) for group in audit["camera_groups"]
+    ):
+        raise WorkspaceError(
+            "This audit groups different zoom settings under one camera. "
+            "Run a fresh photo audit before starting a new reconstruction."
+        )
     for relative in RUN_DIRECTORIES:
         (root / relative).mkdir(parents=True, exist_ok=True)
     if run_path.exists():

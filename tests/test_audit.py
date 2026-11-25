@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,7 @@ from PIL import Image
 
 from reconframe.errors import AuditError, VerificationError
 from reconframe.inputs.audit import AuditSettings, run_audit
+from reconframe.inputs.discovery import discover_images
 from reconframe.inputs.verification import verify_audit
 
 
@@ -101,3 +104,60 @@ def test_verification_detects_changed_source(tmp_path: Path) -> None:
     _image(image, (4, 5, 6))
     with pytest.raises(VerificationError, match="changed"):
         verify_audit(output / "audit.json")
+
+
+@pytest.mark.parametrize("error_type, error_number", [(PermissionError, errno.EACCES), (OSError, errno.EIO)])
+def test_traversal_errors_block_audit_and_verification(tmp_path, monkeypatch, error_type, error_number) -> None:
+    source = tmp_path / "images"
+    blocked = source / "nested"
+    _image(source / "visible.png", (1, 2, 3))
+    _image(blocked / "hidden.png", (1, 2, 3))
+    run_audit(source, tmp_path / "before")
+    scandir = os.scandir
+
+    def failing_scandir(path):
+        if path == str(blocked):
+            raise error_type(error_number, os.strerror(error_number), path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+    with pytest.raises(AuditError, match="Could not scan photo directory.*nested"):
+        run_audit(source, tmp_path / "failed")
+    assert not (tmp_path / "failed/audit.json").exists()
+    with pytest.raises(VerificationError, match="Could not scan photo directory.*nested"):
+        verify_audit(tmp_path / "before/audit.json")
+
+
+def test_discovery_reports_an_unreadable_directory(tmp_path: Path) -> None:
+    source = tmp_path / "images"
+    blocked = source / "private"
+    _image(blocked / "hidden.png", (1, 2, 3))
+    original_mode = blocked.stat().st_mode & 0o777
+    blocked.chmod(0)
+    try:
+        if os.access(blocked, os.R_OK):
+            pytest.skip("The test process can read directories regardless of their mode")
+        with pytest.raises(AuditError, match="Could not scan photo directory.*private"):
+            discover_images(source)
+    finally:
+        blocked.chmod(original_mode)
+
+
+def test_fifo_is_rejected_before_opening_or_hashing(tmp_path: Path) -> None:
+    source = tmp_path / "images"
+    photo = source / "one.png"
+    _image(photo, (1, 2, 3))
+    _image(source / "two.png", (4, 5, 6))
+    run_audit(source, tmp_path / "before")
+    photo.unlink()
+    os.mkfifo(photo)
+    candidate, valid = discover_images(source)
+    assert candidate.path is None
+    assert "not a regular file" in candidate.discovery_error
+    assert valid.relative_path == "two.png" and valid.path is not None
+    audit = run_audit(source, tmp_path / "after")
+    assert audit["counts"]["decode_failures"] == 1
+    assert audit["counts"]["decoded_images"] == 1
+    assert "not a regular file" in audit["images"][0]["decode_error"]
+    with pytest.raises(VerificationError, match="one.png.*not a regular file"):
+        verify_audit(tmp_path / "before/audit.json")

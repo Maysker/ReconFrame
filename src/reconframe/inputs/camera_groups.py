@@ -9,6 +9,7 @@ POLICY = (
     "Conservative proposal for human review only. Camera identity, lens evidence, stored resolution, "
     "orientation, and focal configuration are kept distinct when evidence differs."
 )
+LEGACY_ZOOM_WARNING = "Many focal values suggest continuous or uncertain zoom; review grouping manually."
 
 
 def _text(value: Any) -> str:
@@ -45,25 +46,20 @@ def propose_camera_groups(
 
     groups: list[dict[str, Any]] = []
     for base, members in sorted(buckets.items(), key=lambda item: str(item[0])):
-        focal_values = [member["exif"].get("focal_length_mm") for member in members]
-        known = [float(value) for value in focal_values if value is not None]
-        focal_bins = sorted({round(value / focal_tolerance_mm) * focal_tolerance_mm for value in known})
-        continuous_zoom = len(focal_bins) > max_distinct_focal_groups
         assignments: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        if continuous_zoom:
-            assignments["zoom-review"].extend(members)
-        else:
-            for member in members:
-                focal = member["exif"].get("focal_length_mm")
-                key = (
-                    f"focal-{round(float(focal) / focal_tolerance_mm) * focal_tolerance_mm:.3f}"
-                    if focal is not None
-                    else f"missing-{member['relative_path']}"
-                )
-                assignments[key].append(member)
+        for member in members:
+            focal = member["exif"].get("focal_length_mm")
+            if focal is None:
+                key = f"missing-{member['relative_path']}"
+            else:
+                bin_index = round(float(focal) / focal_tolerance_mm)
+                key = (f"focal-{bin_index * focal_tolerance_mm:.3f}" if focal_tolerance_mm >= 0.001
+                       else f"focal-bin-{bin_index}")
+            assignments[key].append(member)
+        continuous_zoom = sum(key.startswith("focal-") for key in assignments) > max_distinct_focal_groups
 
         for focal_key, assigned in sorted(assignments.items()):
-            first = assigned[0]
+            first = min(assigned, key=lambda image: image["relative_path"])
             exif = first["exif"]
             warnings: list[str] = []
             confidence = "high"
@@ -77,9 +73,11 @@ def propose_camera_groups(
                 warnings.append("Focal length missing; image is conservatively isolated.")
                 confidence = "low"
             if continuous_zoom:
-                warnings.append("Many focal values suggest continuous or uncertain zoom; review grouping manually.")
-                confidence = "review_required"
+                warnings.append("Many focal values suggest continuous or uncertain zoom. Review the separate focal groups.")
+                if confidence == "high":
+                    confidence = "review_required"
             paths = sorted(member["relative_path"] for member in assigned)
+            focal_values = {member["exif"].get("focal_length_mm") for member in assigned}
             group_id = _group_id((base, focal_key))
             group = {
                 "group_id": group_id,
@@ -96,7 +94,7 @@ def propose_camera_groups(
                     "lens_serial": exif.get("lens_serial"),
                     "stored_resolution": [first["width"], first["height"]],
                     "exif_orientation": exif.get("orientation"),
-                    "focal_lengths_mm": sorted({value for value in focal_values if value is not None}),
+                    "focal_lengths_mm": sorted(value for value in focal_values if value is not None),
                 },
             }
             groups.append(group)
