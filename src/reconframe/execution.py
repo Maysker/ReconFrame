@@ -17,6 +17,7 @@ class ExecutionContext:
     stage: str
     cancel_event: Event
     emit: EventCallback
+    track_command: Callable[[Callable[[], None] | None], None] | None = None
 
 
 _CONTEXT: ContextVar[ExecutionContext | None] = ContextVar("reconframe_execution", default=None)

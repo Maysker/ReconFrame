@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import reconframe.metric as metric_module
 from reconframe.errors import WorkspaceError
 from reconframe.metric import (
     SETTINGS, TRANSFORM_MARKER, apply_similarity, enu_rotation, estimate_gps_calibration, geodetic_to_ecef,
@@ -236,6 +237,84 @@ def test_modified_metric_cloud_is_never_overwritten(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError, match="left untouched"):
         run_metric_calibration(run_directory=run)
     assert metric.read_bytes() == tampered
+
+
+@pytest.mark.parametrize("boundary", ["before rename", "after rename", "after stage completion"])
+def test_interrupted_metric_promotion_recovers_without_regenerating(tmp_path, monkeypatch, boundary) -> None:
+    run = _stage_run(tmp_path / "run", with_gps=True)
+    canonical = run / "outputs/cloud.ply"
+    frozen = {path: path.read_bytes() for path in (canonical, run / "config/requested.json", run / "input/audit/audit.json")}
+    output = run / "outputs/cloud_metric_enu.ply"
+    promotion = run / "state/metric-promotion.json"
+    diagnostics = run / "diagnostics/metric_calibration.json"
+    staged = output.with_name(f".{output.name}.attempt-01")
+    write_json = metric_module.write_json
+
+    def interrupt_publish(*_args):
+        assert json.loads(promotion.read_text())["status"] == "ready"
+        assert staged.is_file() and not output.exists()
+        raise RuntimeError("injected interruption")
+
+    def interrupt_write(path, value):
+        if ((path == diagnostics and boundary == "after rename")
+                or (path == promotion and value["status"] == "complete" and boundary == "after stage completion")):
+            assert output.is_file() and not staged.exists()
+            raise RuntimeError("injected interruption")
+        write_json(path, value)
+
+    with monkeypatch.context() as patch:
+        if boundary == "before rename":
+            patch.setattr(metric_module, "_publish_metric_cloud", interrupt_publish)
+        else:
+            patch.setattr(metric_module, "write_json", interrupt_write)
+        with pytest.raises(RuntimeError, match="injected interruption"):
+            run_metric_calibration(run_directory=run)
+    journal = json.loads(promotion.read_text())
+    assert journal["status"] == "ready" and journal["attempt"] == 1
+    assert journal["diagnostics"]["identity"]["source_cloud_sha256"] == validate_ply(canonical)["sha256"]
+    monkeypatch.setattr(metric_module, "write_metric_cloud", lambda *_args: pytest.fail("resume must reuse the validated output"))
+    record = run_metric_calibration(run_directory=run, resume=True)
+    assert record == journal["diagnostics"]
+    assert record["metric_cloud"]["sha256"] == validate_ply(output)["sha256"]
+    assert not staged.exists() and json.loads(promotion.read_text())["status"] == "complete"
+    state = json.loads((run / "state/stages.json").read_text())["stages"]["metric_calibration"]
+    assert state["status"] == "completed" and state["attempt"] == 1
+    assert run_metric_calibration(run_directory=run, resume=True) == record
+    assert all(path.read_bytes() == original for path, original in frozen.items())
+
+
+@pytest.mark.parametrize("problem", ["modified", "incomplete", "identity changed", "unrecorded"])
+def test_metric_resume_refuses_ambiguous_published_cloud(tmp_path, monkeypatch, problem) -> None:
+    run = _stage_run(tmp_path / "run", with_gps=True)
+    canonical = run / "outputs/cloud.ply"
+    before = canonical.read_bytes()
+    output = run / "outputs/cloud_metric_enu.ply"
+    promotion = run / "state/metric-promotion.json"
+    write_json = metric_module.write_json
+
+    def interrupt(path, value):
+        if path.name == "metric_calibration.json":
+            raise RuntimeError("injected interruption")
+        write_json(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(metric_module, "write_json", interrupt)
+        with pytest.raises(RuntimeError, match="injected interruption"):
+            run_metric_calibration(run_directory=run)
+    if problem == "modified":
+        _flip_last_byte(output)
+    elif problem == "incomplete":
+        output.write_bytes(output.read_bytes()[:-16])
+    elif problem == "identity changed":
+        audit = run / "input/audit/audit.json"
+        audit.write_bytes(audit.read_bytes() + b"\n")
+    else:
+        promotion.unlink()
+    preserved = output.read_bytes()
+    with pytest.raises(WorkspaceError, match="left untouched|dependencies"):
+        run_metric_calibration(run_directory=run, resume=True)
+    assert output.read_bytes() == preserved and canonical.read_bytes() == before
+    assert not (run / "diagnostics/metric_calibration.json").exists()
 
 
 def test_missing_altitude_is_excluded_not_replaced_by_zero() -> None:

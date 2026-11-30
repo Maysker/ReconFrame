@@ -129,7 +129,8 @@ def test_one_model_promotes_exports_pose_selects_and_resumes(tmp_path: Path, mon
         reconstruct_sparse(run_directory=run, resume=True)
 
 
-def test_multiple_models_require_explicit_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def sparse_review_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     run = _run(tmp_path / "run")
     _installation(monkeypatch)
     class MultiRunner:
@@ -144,11 +145,79 @@ def test_multiple_models_require_explicit_selection(tmp_path: Path, monkeypatch:
     assert result["status"] == "sparse_review_required"
     assert result["sparse"]["model_count"] == 2
     assert result["sparse"]["selected_model"] is None
+    return run
+
+
+def test_multiple_models_require_explicit_selection(sparse_review_run: Path) -> None:
+    run = sparse_review_run
     selected = select_sparse_model(run_directory=run, model_id="1")
     assert selected["status"] == "sparse_complete"
     assert selected["selected_model"] == "1"
     with pytest.raises(SparseModelError, match="refusing to change"):
         select_sparse_model(run_directory=run, model_id="0")
+
+
+@pytest.mark.parametrize("retry", ["resume", "select"])
+def test_recovers_interrupted_explicit_selection(sparse_review_run, monkeypatch, retry) -> None:
+    run = sparse_review_run
+    sparse_path = run / "diagnostics/sparse.json"
+    poses_path = run / "diagnostics/camera_poses.json"
+    poses = json.loads(poses_path.read_text())
+    poses["provenance"] = {"label": "preserve this"}
+    poses_path.write_text(json.dumps(poses))
+    write_json = sparse_module.write_json
+
+    def interrupt(path, value):
+        if path == poses_path:
+            raise RuntimeError("interrupted before pose selection")
+        write_json(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sparse_module, "write_json", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted before pose selection"):
+            select_sparse_model(run_directory=run, model_id="1")
+    assert json.loads(sparse_path.read_text())["selected_model"] == "1"
+    assert json.loads(poses_path.read_text())["selected_model"] is None
+    frozen = {path: path.read_bytes() for path in [sparse_path, run / "config/requested.json",
+              *sorted((run / "colmap/sparse").glob("*/*.txt"))]}
+    with pytest.raises(SparseModelError, match="disagree"):
+        select_sparse_model(run_directory=run, model_id="0")
+    if retry == "resume":
+        result = reconstruct_sparse(run_directory=run, resume=True)
+    else:
+        result = select_sparse_model(run_directory=run, model_id="1")
+    assert result["status"] == "sparse_complete"
+    assert result["sparse"]["selected_model"] == "1"
+    assert json.loads(poses_path.read_text()) == {**poses, "selected_model": "1"}
+    stages = json.loads((run / "state/stages.json").read_text())["stages"]["sparse_reconstruction"]
+    assert stages["attempt"] == 1 and stages["details"]["selected_model"] == "1"
+
+    frozen[poses_path] = poses_path.read_bytes()
+    assert reconstruct_sparse(run_directory=run, resume=True)["sparse"]["selected_model"] == "1"
+    assert select_sparse_model(run_directory=run, model_id="1")["selected_model"] == "1"
+    assert all(path.read_bytes() == before for path, before in frozen.items())
+
+
+@pytest.mark.parametrize("problem", ["conflicting pose selection", "conflicting run selection", "changed canonical model"])
+def test_sparse_selection_recovery_refuses_ambiguous_state(sparse_review_run, problem) -> None:
+    run = sparse_review_run
+    sparse_path, poses_path = (run / "diagnostics" / filename for filename in ("sparse.json", "camera_poses.json"))
+    sparse = json.loads(sparse_path.read_text())
+    sparse_path.write_text(json.dumps({**sparse, "selected_model": "1", "selection_mode": "explicit"}))
+    if problem == "conflicting pose selection":
+        poses = json.loads(poses_path.read_text())
+        poses_path.write_text(json.dumps({**poses, "selected_model": "0"}))
+    elif problem == "conflicting run selection":
+        run_path = run / "run.json"
+        data = json.loads(run_path.read_text())
+        data["sparse"]["selected_model"] = "0"
+        run_path.write_text(json.dumps(data))
+    else:
+        (run / "colmap/sparse/1/points3D.txt").write_text("malformed\n")
+    before = {path: path.read_bytes() for path in [sparse_path, poses_path, run / "run.json", run / "state/stages.json"]}
+    with pytest.raises(SparseModelError):
+        reconstruct_sparse(run_directory=run, resume=True)
+    assert all(path.read_bytes() == data for path, data in before.items())
 
 
 def test_interrupted_atomic_promotion_is_recovered_without_mapper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

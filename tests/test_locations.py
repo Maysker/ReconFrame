@@ -246,6 +246,63 @@ def test_desktop_asks_before_closing_only_while_a_job_runs(monkeypatch: pytest.M
     assert "still running" in observed["localization"]["global.quitConfirmation"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="verifies Linux process groups and /proc state")
+@pytest.mark.parametrize("leader_exited", [False, True])
+def test_desktop_shutdown_cancels_job_and_stops_process_group(tmp_path, monkeypatch, leader_exited) -> None:
+    import signal
+    import time
+
+    from reconframe import desktop
+    from reconframe.errors import JobConflictError
+    from reconframe.runner import CommandRunner
+
+    def alive(pid: int) -> bool:
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except FileNotFoundError:
+            return False
+
+    def wait_until(condition) -> None:
+        deadline = time.monotonic() + 4
+        while not condition():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+
+    leader_file, child_file = tmp_path / "leader.pid", tmp_path / "child.pid"
+    child = ("import os, signal, time; from pathlib import Path; "
+             "signal.signal(signal.SIGTERM, signal.SIG_IGN); Path('child.pid').write_text(str(os.getpid())); time.sleep(30)")
+    leader = ("import os, subprocess, sys, time; from pathlib import Path; "
+              "Path('leader.pid').write_text(str(os.getpid())); "
+              f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep({0 if leader_exited else 30})")
+    server = LocalApiServer()
+    jobs = server.service.jobs
+
+    def start(**_kwargs) -> None:
+        jobs.start("reconstruction", lambda: CommandRunner(tmp_path).run([sys.executable, "-c", leader], "test_colmap"))
+        wait_until(lambda: leader_file.is_file() and child_file.is_file() and bool(child_file.read_text()))
+        if leader_exited:
+            wait_until(lambda: not alive(int(leader_file.read_text())))
+
+    fake = types.ModuleType("webview")
+    fake.create_window = lambda *_args, **_kwargs: types.SimpleNamespace(confirm_close=False)
+    fake.start = start
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(desktop, "desktop_backend_problem", lambda: None)
+    monkeypatch.setattr(desktop, "LocalApiServer", lambda: server)
+    try:
+        assert desktop.main([]) == 0
+        assert jobs.snapshot()["latest_job"]["status"] == "cancelled"
+        wait_until(lambda: not any(alive(int(path.read_text())) for path in (leader_file, child_file)))
+        command = json.loads((tmp_path / "logs/commands.json").read_text())["commands"][0]
+        assert command["finished_at"] and (tmp_path / command["log"]).is_file()
+        with pytest.raises(JobConflictError, match="shutting down"):
+            jobs.start("matching", lambda: None)
+    finally:
+        if leader_file.is_file() and (alive(int(leader_file.read_text())) or
+                                      (child_file.is_file() and alive(int(child_file.read_text())))):
+            os.killpg(int(leader_file.read_text()), signal.SIGKILL)
+
+
 def test_cli_and_package_versions_agree(capsys: pytest.CaptureFixture[str]) -> None:
     import re
     from reconframe import __version__

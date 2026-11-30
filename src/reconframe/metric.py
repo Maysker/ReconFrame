@@ -25,10 +25,12 @@ import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 
 from .errors import WorkspaceError
+from .execution import check_cancelled
 from .fusion import _ply_keys
 from .ply import validate_ply
 from .sparse import _load_run
@@ -294,7 +296,8 @@ def write_metric_cloud(source: Path, target: Path, transform: dict[str, Any], so
     The output is written to a temporary sibling, validated (and, when ``expected_sha256`` is given, compared with
     the recorded checksum) and only then atomically renamed onto ``target``. Output is deterministic for the same
     source and transform, which is what makes recovery of a deleted metric cloud verifiable."""
-    header = source.read_bytes()[:4096].decode("ascii", "replace")
+    with source.open("rb") as stream:
+        header = stream.read(4096).decode("ascii", "replace")
     if TRANSFORM_MARKER in header:
         raise WorkspaceError("Refusing to transform a cloud that already carries a ReconFrame metric transform")
     s, r, t = transform["scale"], np.asarray(transform["rotation"]), np.asarray(transform["translation"])
@@ -308,32 +311,34 @@ def write_metric_cloud(source: Path, target: Path, transform: dict[str, Any], so
              "comment frame local_east_north_up metres; see diagnostics/metric_calibration.json",
              f"element vertex {info['point_count']}"]
     lines += [f"property {'double' if f[1] == '<f8' else 'float' if f[1] == '<f4' else 'uchar'} {f[0]}" for f in fields] + ["end_header"]
-    tmp = target.with_suffix(target.suffix + ".tmp")
     target.parent.mkdir(parents=True, exist_ok=True)
     normals_needed = info["normals_available"]
-    with tmp.open("wb") as handle:
-        handle.write(("\n".join(lines) + "\n").encode("ascii"))
-        for chunk in _iter_full_vertices(source):
-            out = np.empty(len(chunk), dtype)
-            xyz = np.column_stack([chunk["x"], chunk["y"], chunk["z"]]).astype(np.float64)
-            moved = apply_similarity(xyz, s, r, t)
-            out["x"], out["y"], out["z"] = moved.T
-            if normals_needed:
-                n = np.column_stack([chunk["nx"], chunk["ny"], chunk["nz"]]).astype(np.float64) @ r.T
-                out["nx"], out["ny"], out["nz"] = n.T
-            if rgb:
-                out["red"], out["green"], out["blue"] = chunk["red"], chunk["green"], chunk["blue"]
-            handle.write(out.tobytes())
+    tmp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    handle = tmp.open("xb")
     try:
+        with handle:
+            handle.write(("\n".join(lines) + "\n").encode("ascii"))
+            for chunk in _iter_full_vertices(source):
+                check_cancelled()
+                out = np.empty(len(chunk), dtype)
+                xyz = np.column_stack([chunk["x"], chunk["y"], chunk["z"]]).astype(np.float64)
+                moved = apply_similarity(xyz, s, r, t)
+                out["x"], out["y"], out["z"] = moved.T
+                if normals_needed:
+                    n = np.column_stack([chunk["nx"], chunk["ny"], chunk["nz"]]).astype(np.float64) @ r.T
+                    out["nx"], out["ny"], out["nz"] = n.T
+                if rgb:
+                    out["red"], out["green"], out["blue"] = chunk["red"], chunk["green"], chunk["blue"]
+                handle.write(out.tobytes())
         written = validate_ply(tmp)
         if written["point_count"] != info["point_count"]:
             raise WorkspaceError("Metric cloud point count differs from the canonical cloud")
         if expected_sha256 is not None and written["sha256"] != expected_sha256:
             raise WorkspaceError("Regenerated metric cloud does not reproduce the recorded checksum")
-    except BaseException:
+        check_cancelled()
+        tmp.replace(target)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise
-    tmp.replace(target)
     return written
 
 
@@ -367,6 +372,23 @@ def _iter_full_vertices(path: Path, chunk_size: int = 500_000):
 
 # ---------------------------------------------------------------- stage
 
+def _verify_metric_output(path: Path, checksum: str | None) -> None:
+    if not checksum or path.is_symlink() or not path.is_file() or sha256_file(path) != checksum:
+        raise WorkspaceError(f"Metric cloud {path} could not be verified against its recorded checksum. It is left untouched.")
+
+
+def _publish_metric_cloud(staged: Path, target: Path, checksum: str, previous_checksum: str | None) -> None:
+    if staged.exists() or staged.is_symlink():
+        _verify_metric_output(staged, checksum)
+        if previous_checksum is not None or target.exists() or target.is_symlink():
+            _verify_metric_output(target, previous_checksum)
+        check_cancelled()
+        staged.replace(target)
+    else:
+        # The atomic rename may already have published the verified bytes.
+        _verify_metric_output(target, checksum)
+
+
 def run_metric_calibration(*, run_directory: Path, resume: bool = True) -> dict[str, Any]:
     root, run_path, run, artifacts, _config, _manifest, stages = _load_run(run_directory)
     artifacts.setdefault("point_cloud", "outputs/cloud.ply")
@@ -397,6 +419,9 @@ def run_metric_calibration(*, run_directory: Path, resume: bool = True) -> dict[
     }
     diagnostics_path = root / artifacts["metric_diagnostics"]
     metric_cloud = root / artifacts["metric_point_cloud"]
+    promotion_path = root / "state/metric-promotion.json"
+    if metric_cloud.resolve() == cloud.resolve():
+        raise WorkspaceError("Metric output and canonical cloud must be separate files")
     # The canonical cloud must still be the validated fusion output (same contract as the fusion resume check);
     # this also covers stand-alone `calibrate-metric` calls, where no fusion revalidation precedes this stage.
     canonical = validate_ply(cloud)
@@ -405,16 +430,43 @@ def run_metric_calibration(*, run_directory: Path, resume: bool = True) -> dict[
         raise WorkspaceError("Canonical cloud differs from the fusion diagnostics (" + ", ".join(changed) + "); "
                              "refusing to calibrate a replaced or modified source")
     stored = json.loads(diagnostics_path.read_text(encoding="utf-8")) if diagnostics_path.is_file() else None
+
+    def finish(record: dict[str, Any]) -> dict[str, Any]:
+        write_json(diagnostics_path, record)
+        outputs = [artifacts["metric_diagnostics"]]
+        if record["metric_cloud"]:
+            outputs.append(artifacts["metric_point_cloud"])
+        write_json(run_path, run)
+        stages.complete("metric_calibration", outputs, {"status": record["status"], "reasons": record["reasons"]})
+        return record
+
+    promotion = json.loads(promotion_path.read_text(encoding="utf-8")) if promotion_path.is_file() else {}
+    if promotion.get("status") == "ready":
+        stage = stages.get("metric_calibration") or {}
+        attempt = stage.get("attempt")
+        record = promotion.get("diagnostics") or {}
+        output = record.get("metric_cloud") or {}
+        if (not resume or not isinstance(attempt, int) or attempt < 1 or promotion.get("schema_version") != 1
+                or promotion.get("attempt") != attempt or record.get("identity") != identity
+                or record.get("status") not in METRIC_STATUSES or output.get("path") != artifacts["metric_point_cloud"]
+                or not output.get("sha256") or "previous_checksum" not in promotion):
+            raise WorkspaceError("Pending metric promotion does not match this resume request or its dependencies")
+        staged = metric_cloud.with_name(f".{metric_cloud.name}.attempt-{attempt:02d}")
+        _publish_metric_cloud(staged, metric_cloud, output["sha256"], promotion["previous_checksum"])
+        finish(record)
+        write_json(promotion_path, {**promotion, "status": "complete", "recovered_at": _now()})
+        return record
+
     if stages.completed("metric_calibration", (diagnostics_path,)) and stored is not None and stored.get("identity") == identity:
         if stored["status"] not in METRIC_STATUSES:
             return stored
         recorded = (stored.get("metric_cloud") or {}).get("sha256")
-        if metric_cloud.is_file():
-            if sha256_file(metric_cloud) != recorded:
-                raise WorkspaceError(f"{artifacts['metric_point_cloud']} differs from the recorded calibration; "
-                                     "it is left untouched. Move it away to let ReconFrame regenerate it.")
+        if metric_cloud.exists() or metric_cloud.is_symlink():
+            _verify_metric_output(metric_cloud, recorded)
             return stored
         # deleted metric copy: regenerate deterministically from the verified canonical cloud and stored transform
+        if not recorded:
+            raise WorkspaceError("Cannot regenerate the metric cloud without its recorded checksum")
         write_metric_cloud(cloud, metric_cloud, stored["transform"], dense["sha256"], expected_sha256=recorded)
         stage = stages.get("metric_calibration") or {}
         details = dict(stage.get("details") or {})
@@ -422,12 +474,11 @@ def run_metric_calibration(*, run_directory: Path, resume: bool = True) -> dict[
         stages.complete("metric_calibration", stage.get("outputs", []), details)
         return stored
     # Recomputation may replace or remove an existing metric cloud only if it is exactly the previously recorded output.
-    if metric_cloud.exists():
+    previous_sha = None
+    if metric_cloud.exists() or metric_cloud.is_symlink():
         previous_sha = ((stored or {}).get("metric_cloud") or {}).get("sha256")
-        if previous_sha is None or sha256_file(metric_cloud) != previous_sha:
-            raise WorkspaceError(f"{artifacts['metric_point_cloud']} exists but is not the recorded output of this stage; "
-                                 "it is left untouched. Move it away before recalibrating.")
-    stages.begin("metric_calibration")
+        _verify_metric_output(metric_cloud, previous_sha)
+    attempt = stages.begin("metric_calibration")
     try:
         names, centres, gps, gps_info = gps_for_model(audit, poses)
         if audit is None:
@@ -459,16 +510,24 @@ def run_metric_calibration(*, run_directory: Path, resume: bool = True) -> dict[
             "metric_cloud": None,
         }
         if calibration["status"] in METRIC_STATUSES:
-            written = write_metric_cloud(cloud, metric_cloud, calibration["transform"], dense["sha256"])
+            staged = metric_cloud.with_name(f".{metric_cloud.name}.attempt-{attempt:02d}")
+            if staged.exists() or staged.is_symlink():
+                raise WorkspaceError(f"Refusing to overwrite an existing metric attempt: {staged}")
+            written = write_metric_cloud(cloud, staged, calibration["transform"], dense["sha256"])
             record["metric_cloud"] = {"path": artifacts["metric_point_cloud"], "sha256": written["sha256"],
                                       "point_count": written["point_count"], "bounds": written["bounds"]}
-        elif metric_cloud.exists():
+            promotion = {"schema_version": 1, "status": "ready", "attempt": attempt,
+                         "previous_checksum": previous_sha, "diagnostics": record}
+            write_json(promotion_path, promotion)
+            _publish_metric_cloud(staged, metric_cloud, written["sha256"], previous_sha)
+            finish(record)
+            write_json(promotion_path, {**promotion, "status": "complete", "completed_at": _now()})
+            return record
+        if previous_sha is not None:
+            _verify_metric_output(metric_cloud, previous_sha)
+            check_cancelled()
             metric_cloud.unlink()          # a stale metric copy must never outlive a non-metric status
-        write_json(diagnostics_path, record)
-        outputs = [artifacts["metric_diagnostics"]] + ([artifacts["metric_point_cloud"]] if record["metric_cloud"] else [])
-        stages.complete("metric_calibration", outputs, {"status": record["status"], "reasons": record["reasons"]})
-        write_json(run_path, run)
-        return record
+        return finish(record)
     except BaseException as error:
         stages.fail("metric_calibration", error)
         raise

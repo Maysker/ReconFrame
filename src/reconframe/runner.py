@@ -7,14 +7,60 @@ import signal
 import shlex
 import subprocess
 import threading
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 from .errors import ColmapError, JobCancelledError
 from .execution import check_cancelled, current_execution, emit_event
 from .progress import ColmapProgressParser
 from .util.json_io import write_json
+
+
+def _signal_command(process: subprocess.Popen[str], *, force: bool = False) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+        elif force:
+            process.kill()
+        else:
+            process.terminate()
+    except ProcessLookupError:
+        pass
+
+
+def _stop_command(process: subprocess.Popen[str], name: str) -> None:
+    emit_event(kind="cancellation", message=f"Terminating {name}", command=name)
+    _signal_command(process)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        emit_event(kind="cancellation", message=f"Force-killing {name}", command=name)
+    # The group can still contain live children after its leader has exited.
+    if os.name == "posix" or process.poll() is None:
+        _signal_command(process, force=True)
+    process.wait(timeout=5)
+
+
+@contextmanager
+def _track_command(process: subprocess.Popen[str]) -> Iterator[None]:
+    context = current_execution()
+    track = context.track_command if context is not None else None
+    try:
+        if track is not None:
+            track(lambda: _signal_command(process, force=True))
+        yield
+    except BaseException:
+        _signal_command(process, force=True)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    finally:
+        if track is not None:
+            track(None)
 
 
 class CommandRunner:
@@ -51,9 +97,10 @@ class CommandRunner:
         self.commands["commands"].append(record)
         write_json(self.commands_path, self.commands)
         emit_event(kind="command", message=f"Starting {name}", command=name, attempt=attempt)
-        with log_path.open("w", encoding="utf-8") as log:
+        with log_path.open("w", encoding="utf-8") as log, ExitStack() as command_scope:
             log.write(f"COMMAND: {record['shell_escaped']}\n\n")
             log.flush()
+            check_cancelled()
             try:
                 process = subprocess.Popen(
                     argv,
@@ -70,6 +117,7 @@ class CommandRunner:
                 record["exit_status"] = -1
                 write_json(self.commands_path, self.commands)
                 raise ColmapError(f"Could not start COLMAP command {name!r}: {error}") from error
+            command_scope.enter_context(_track_command(process))
             assert process.stdout is not None
             lines: queue.Queue[str | None] = queue.Queue()
 
@@ -86,29 +134,17 @@ class CommandRunner:
             context = current_execution()
             cancelled = False
             output_finished = False
-            while not output_finished or process.poll() is None:
-                if context is not None and context.cancel_event.is_set() and process.poll() is None:
+            while True:
+                if not cancelled and context is not None and context.cancel_event.is_set():
                     cancelled = True
-                    emit_event(kind="cancellation", message=f"Terminating {name}", command=name)
-                    try:
-                        if os.name == "posix":
-                            os.killpg(process.pid, signal.SIGTERM)
-                        else:
-                            process.terminate()
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        emit_event(kind="cancellation", message=f"Force-killing {name}", command=name)
-                        if os.name == "posix":
-                            os.killpg(process.pid, signal.SIGKILL)
-                        else:
-                            process.kill()
-                        process.wait(timeout=5)
+                    _stop_command(process, name)
+                if output_finished and process.poll() is not None:
+                    break
                 try:
                     line = lines.get(timeout=0.1)
                 except queue.Empty:
+                    if cancelled:
+                        break
                     continue
                 if line is None:
                     output_finished = True

@@ -200,7 +200,8 @@ function render(status) {
   renderRegistrationNotice($('registrationNotice'), status.registration?.registered, status.registration?.total);
   $('resumeReconstruction').textContent=pipeline.status==='idle' ? 'Start reconstruction' : 'Resume reconstruction';
   $('openInspector').hidden=!status.run_directory || mode!=='run'; $('openOutput').hidden=!status.output_artifact; $('modelReview').hidden=pipeline.status!=='review_required';
-  $('continueReconstruction').disabled=!pipeline.review_resolved || !!status.active_job;
+  const savedSelection=status.registration?.model_id!=null;
+  $('continueReconstruction').disabled=!(pipeline.review_resolved || savedSelection) || !!status.active_job;
   if (pipeline.status==='review_required') loadModelReview(status.run_directory); else reviewSignature=null;
   if (mode==='run' && status.run_directory && status.preset) {
     selectedPreset=status.preset.name; $('presetStatus').textContent=status.preset.validation_status?.replaceAll('_',' ') || 'legacy';

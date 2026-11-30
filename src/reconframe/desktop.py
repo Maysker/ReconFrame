@@ -75,8 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         def guard_close() -> None:
-            # Closing the window ends the process and with it any running job. PyWebView shows its own native
-            # confirmation while confirm_close is set, so it is enabled only while a job is active.
+            # PyWebView shows its own native confirmation while confirm_close is set.
             while not stop.wait(0.5):
                 window.confirm_close = server.service.jobs.snapshot()["active_job"] is not None
 
@@ -84,5 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         webview.start(localization={"global.quitConfirmation": CLOSE_WHILE_RUNNING})
     finally:
         stop.set()
-        server.close()
+        try:
+            if not server.service.jobs.shutdown(timeout=12):
+                print("ReconFrame stopped waiting for the interrupted job to finish.", file=sys.stderr)
+        finally:
+            server.close()
     return 0

@@ -43,7 +43,10 @@ def _load_run(run_directory: Path) -> tuple[Path, Path, dict[str, Any], dict[str
     return root, run_path, run, artifacts, config, manifest, StageStore(root / artifacts["stage_state"])
 
 
-def _validate_diagnostics(sparse: dict[str, Any], poses: dict[str, Any], sparse_path: Path, poses_path: Path) -> tuple[str | None, str | None]:
+def _validate_diagnostics(
+    sparse: dict[str, Any], poses: dict[str, Any], sparse_path: Path, poses_path: Path,
+    *, selection_records: tuple[dict[str, Any], ...] = (), requested_model: str | None = None,
+) -> tuple[str | None, str | None]:
     if not sparse_path.is_file() or not poses_path.is_file():
         raise SparseModelError("Sparse stage diagnostics are missing")
     stored_sparse = json.loads(sparse_path.read_text(encoding="utf-8"))
@@ -59,9 +62,26 @@ def _validate_diagnostics(sparse: dict[str, Any], poses: dict[str, Any], sparse_
     ids = {model["model_id"] for model in sparse["models"]}
     if selected is not None and str(selected) not in ids:
         raise SparseModelError(f"Selected sparse model {selected!r} does not exist")
+    if selection_records and any(record.get("selected_model") not in (None, selected) for record in selection_records):
+        raise SparseModelError("Sparse selection conflicts with recorded run or stage metadata")
     if stored_poses.get("selected_model") != selected:
-        raise SparseModelError("Sparse and camera-pose selection metadata disagree")
+        # Explicit selection writes sparse diagnostics first. Only repair that write sequence.
+        if (not selection_records or selection_mode != "explicit" or not isinstance(selected, str)
+                or "selected_model" not in stored_poses or stored_poses["selected_model"] is not None
+                or (requested_model is not None and requested_model != selected)):
+            raise SparseModelError("Sparse and camera-pose selection metadata disagree")
+        write_json(poses_path, {**stored_poses, "selected_model": selected})
     return selected, selection_mode
+
+
+def _record_selection_details(stages: StageStore, sparse: dict[str, Any]) -> None:
+    stage = stages.get("sparse_reconstruction")
+    if stage is not None:
+        details = stage.get("details") or {}
+        updated = {**details, **sparse}
+        if updated != details:
+            stage["details"] = updated
+            stages.save()
 
 
 def _apply_selection(sparse: dict[str, Any], poses: dict[str, Any], requested: str | None = None) -> tuple[str | None, str]:
@@ -95,8 +115,13 @@ def reconstruct_sparse(*, run_directory: Path, resume: bool = False) -> dict[str
     promotion_record = root / "state/sparse-promotion.json"
     if stages.completed("sparse_reconstruction", (canonical, sparse_path, poses_path)):
         sparse, poses = analyze_sparse_root(canonical, input_names)
-        selected, mode = _validate_diagnostics(sparse, poses, sparse_path, poses_path)
-        run.update(status="sparse_complete" if selected else "sparse_review_required", updated_at=_now(), matching=matching, sparse={**sparse, "selected_model": selected, "selection_mode": mode})
+        details = (stages.get("sparse_reconstruction") or {}).get("details") or {}
+        records = (run.get("sparse") or {}, details) if resume else ()
+        selected, mode = _validate_diagnostics(sparse, poses, sparse_path, poses_path, selection_records=records)
+        if resume and selected is not None and mode == "explicit" and details.get("selected_model") is None:
+            _record_selection_details(stages, {"selected_model": selected, "selection_mode": mode})
+        run.update(status="sparse_complete" if selected else "sparse_review_required", updated_at=_now(), matching=matching,
+                   sparse={**(run.get("sparse") or {}), **sparse, "selected_model": selected, "selection_mode": mode})
         write_json(run_path, run)
         return run
     if stages.get("sparse_reconstruction") is not None and not resume:
@@ -167,16 +192,22 @@ def select_sparse_model(*, run_directory: Path, model_id: str) -> dict[str, Any]
     if not stages.completed("sparse_reconstruction", (canonical, sparse_path, poses_path)):
         raise WorkspaceError("Model selection requires a completed sparse_reconstruction stage")
     sparse, poses = analyze_sparse_root(canonical, {image["relative_path"] for image in manifest["images"]})
-    previous, _mode = _validate_diagnostics(sparse, poses, sparse_path, poses_path)
+    details = (stages.get("sparse_reconstruction") or {}).get("details") or {}
+    previous, mode = _validate_diagnostics(
+        sparse, poses, sparse_path, poses_path,
+        selection_records=(run.get("sparse") or {}, details), requested_model=str(model_id),
+    )
     if previous is not None and str(previous) != str(model_id):
         raise SparseModelError(f"Sparse model {previous!r} is already selected; refusing to change it")
-    selected, mode = _apply_selection(sparse, poses, str(model_id))
-    write_json(sparse_path, sparse)
-    write_json(poses_path, poses)
-    stage = stages.get("sparse_reconstruction")
-    if stage is not None:
-        stage["details"] = sparse
-        stages.save()
-    run.update(status="sparse_complete", updated_at=_now(), sparse=sparse)
+    sparse = json.loads(sparse_path.read_text(encoding="utf-8"))
+    if previous is None:
+        poses = json.loads(poses_path.read_text(encoding="utf-8"))
+        selected, mode = _apply_selection(sparse, poses, str(model_id))
+        write_json(sparse_path, sparse)
+        write_json(poses_path, poses)
+    else:
+        selected = previous
+    _record_selection_details(stages, sparse)
+    run.update(status="sparse_complete", updated_at=_now(), sparse={**(run.get("sparse") or {}), **sparse})
     write_json(run_path, run)
     return {**run, "selected_model": selected, "selection_mode": mode}

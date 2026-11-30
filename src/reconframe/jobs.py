@@ -21,6 +21,9 @@ class JobController:
         self._lock = threading.RLock()
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
+        self._shutting_down = False
+        self._force_stopping = False
+        self._stop_command: Callable[[], None] | None = None
         self._job: dict[str, Any] | None = None
         self._events: deque[dict[str, Any]] = deque(maxlen=recent_limit)
         self._sequence = 0
@@ -38,6 +41,8 @@ class JobController:
 
     def start(self, stage: str, operation: Callable[[], Any]) -> dict[str, Any]:
         with self._lock:
+            if self._shutting_down:
+                raise JobConflictError("ReconFrame is shutting down")
             if self._thread is not None and self._thread.is_alive():
                 raise JobConflictError(f"A {self._job['stage']} job is already running")
             self._cancel = threading.Event()
@@ -54,7 +59,8 @@ class JobController:
             job_id = self._job["id"]
 
             def target() -> None:
-                context = ExecutionContext(stage=stage, cancel_event=self._cancel, emit=self._emit)
+                context = ExecutionContext(stage=stage, cancel_event=self._cancel, emit=self._emit,
+                                           track_command=self._track_command)
                 self._emit({"stage": stage, "kind": "stage", "message": f"{stage} started"})
                 try:
                     with execution_context(context):
@@ -99,3 +105,26 @@ class JobController:
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
+
+    def _track_command(self, stop: Callable[[], None] | None) -> None:
+        with self._lock:
+            self._stop_command = stop
+            if self._force_stopping and stop is not None:
+                stop()
+
+    def shutdown(self, timeout: float) -> bool:
+        """Stop accepting jobs and give the active job time to cancel and persist its state."""
+        with self._lock:
+            self._shutting_down = True
+            thread = self._thread
+            if thread is None or not thread.is_alive():
+                return True
+            self.cancel()
+        thread.join(timeout)
+        if thread.is_alive():
+            with self._lock:
+                self._force_stopping = True
+                if self._stop_command is not None:
+                    self._stop_command()
+            thread.join(1)
+        return not thread.is_alive()

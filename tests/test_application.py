@@ -136,6 +136,43 @@ def test_command_runner_terminates_active_child(tmp_path: Path) -> None:
     assert (tmp_path / "logs/test_colmap_process.attempt-01.log").is_file()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="checks Linux process state while the runner is blocked")
+def test_shutdown_timeout_stops_command_when_runner_cannot_poll(tmp_path, monkeypatch) -> None:
+    import os
+    import signal
+
+    entered, release = threading.Event(), threading.Event()
+
+    def block_parser(_self, _line):
+        entered.set()
+        release.wait(8)
+
+    monkeypatch.setattr(ColmapProgressParser, "parse", block_parser)
+    pid_file = tmp_path / "child.pid"
+    script = ("import os, time; from pathlib import Path; "
+              "Path('child.pid').write_text(str(os.getpid())); print('ready', flush=True); time.sleep(30)")
+    jobs = JobController()
+    jobs.start("matching", lambda: CommandRunner(tmp_path).run([sys.executable, "-c", script], "test_colmap"))
+    try:
+        assert entered.wait(4)
+        pid = int(pid_file.read_text())
+        assert not jobs.shutdown(timeout=0)  # The worker is still blocked in the parser.
+        stat = Path(f"/proc/{pid}/stat")
+        deadline = time.monotonic() + 2
+        while stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        if pid_file.is_file():
+            try:
+                os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        release.set()
+        jobs.wait(4)
+    assert jobs.snapshot()["latest_job"]["status"] == "cancelled"
+
+
 def test_cancelled_fusion_preserves_attempt_and_never_promotes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = _patch_ready(tmp_path / "run")
     _installation(monkeypatch)
