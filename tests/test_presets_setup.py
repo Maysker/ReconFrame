@@ -208,7 +208,11 @@ def test_setup_preview_reports_dataset_effective_resources(tmp_path: Path, monke
     assert preview["resources"]["colmap"] == {
         "available": True, "message": None, "cuda": True, "executable": "/tools/colmap", "version": "4.2.0",
         "banner": "COLMAP 4.2.0 (with CUDA)", "sha256": "hash", "source": "configured",
+        "version_major": 4, "version_status": "supported",
     }
+    assert preview["resources"]["runtime"]["status"] == "ready"
+    assert preview["resources"]["runtime"]["requested_cuda_device"]["status"] == "verified"
+    assert preview["resources"]["runtime"]["resource_sufficiency"] == "unknown"
     assert preview["requested_runtime_configuration"]["colmap"]["executable"] == "/tools/colmap"
     assert preview["resolved_runtime"]["colmap"]["version"] == "4.2.0"
 
@@ -226,6 +230,7 @@ def test_setup_preview_reports_unavailable_colmap_without_rejecting_null_configu
     assert preview["resources"]["colmap"] == {
         "available": False, "executable": None, "version": None, "source": "PATH",
         "message": "COLMAP was not configured and no 'colmap' executable was found on PATH", "cuda": None,
+        "version_major": None, "version_status": "unverified",
     }
 
 

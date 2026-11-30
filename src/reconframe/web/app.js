@@ -14,7 +14,7 @@ let pendingInitial = false, autoResult = false, previewed = false;
 let startPending = false, previewGeneration = 0;
 let uiError = null;
 // File and folder setup: suggested locations for a new reconstruction, and whether the user changed them.
-let colmapAvailable = null, colmapCuda = null, gpuAvailable = null, configurationValid = null, runPathValid = null, pipelineErrorSignature = null;
+let colmapAvailable = null, colmapCuda = null, gpuAvailable = null, runtimeStatus = null, configurationValid = null, runPathValid = null, pipelineErrorSignature = null;
 let locations = null, locationsFor = null, auditPathCustom = false, runPathCustom = false;
 let locationRequestSerial = 0, auditGeneration = 0, automaticAudit = null;
 function showError(message) { uiError=message; $('current').textContent=message; $('current').classList.add('error'); }
@@ -155,20 +155,25 @@ function renderPreview(value) {
   applyPreviewConfiguration(value);
   $('colmapExecutable').value=value.requested_runtime_configuration?.colmap?.executable || '';
   $('presetStatus').textContent=value.preset.validation_status.replaceAll('_',' ');
-  const data=value.dataset, effective=value.effective, gpu=value.resources.gpu.gpus[0];
+  const data=value.dataset, effective=value.effective, gpu=value.resources.gpu.gpus[0], runtime=value.resources.runtime;
   const resolution=data.resolutions.map(item=>item.join('×')).join(', ') || '—';
   $('datasetSummary').innerHTML=`<div><strong>${data.image_count}</strong><span>images</span></div><div><strong>${resolution}</strong><span>source resolution</span></div><div><strong>${data.camera_group_count}</strong><span>camera groups</span></div>`;
   $('cameraInfo').textContent=data.detected_cameras.join(', ') || 'No camera identity found in EXIF.';
   $('denseSummary').textContent=effective.dense_working_resolution; $('matchingSummary').textContent=effective.matching_strategy; $('patchSummary').textContent=effective.patchmatch_consistency_mode;
-  $('gpuSummary').textContent=gpu?.name || value.resources.gpu.message || 'Unavailable'; $('vramSummary').textContent=gpu ? formatBytes(gpu.free_vram_mib*1048576) : '—'; $('diskSummary').textContent=formatBytes(value.resources.disk.free_bytes);
-  const colmap=value.resources.colmap; $('colmapSummary').textContent=colmap.available ? (colmap.version || 'Available') : 'Not found'; $('colmapPath').textContent=colmap.available ? `${colmap.executable} · ${colmap.source}` : colmap.message;
-  colmapAvailable=Boolean(colmap.available); colmapCuda=colmap.available ? colmap.cuda!==false : null; gpuAvailable=Boolean(gpu);
+  const deviceStatus=runtime.requested_cuda_device.status;
+  const deviceLabel=deviceStatus==='verified' ? 'requested CUDA device verified' : deviceStatus==='unavailable' ? 'requested CUDA device unavailable' : 'requested CUDA device not verified';
+  $('gpuSummary').textContent=gpu ? `${gpu.name} detected · ${deviceLabel}` : `${value.resources.gpu.message || 'NVIDIA hardware not verified'} · ${deviceLabel}`; $('vramSummary').textContent=gpu ? formatBytes(gpu.free_vram_mib*1048576) : '—'; $('diskSummary').textContent=formatBytes(value.resources.disk.free_bytes);
+  const colmap=value.resources.colmap; $('colmapSummary').textContent=colmap.available ? `${colmap.version || 'Unknown version'} · ${colmap.cuda ? 'CUDA build' : 'no CUDA'}` : 'Not found'; $('colmapPath').textContent=colmap.available ? `${colmap.executable} · ${colmap.source}` : colmap.message;
+  colmapAvailable=Boolean(colmap.available); colmapCuda=colmap.available ? colmap.cuda!==false : null; gpuAvailable=value.resources.gpu.available; runtimeStatus=runtime.status;
   $('colmapWarning').hidden=colmapAvailable; $('colmapWarningDetail').textContent=colmap.message || '';
-  // Standard view: one line on readiness; GPU, VRAM, disk and COLMAP details are in Advanced.
-  const ready=colmap.available && colmapCuda && gpu;
-  $('readiness').textContent=ready ? `Ready to start · ${gpu.name} · COLMAP ${colmap.version || ''}`.trim()
-    : `Check before starting: ${[!colmap.available ? 'COLMAP not found (an external COLMAP built with CUDA is required)' : null, colmapCuda===false ? 'COLMAP was built without CUDA' : null, !gpu ? 'no CUDA GPU detected' : null].filter(Boolean).join(', ')}.`;
-  $('readiness').classList.toggle('warning', !ready);
+  // Hardware detection verifies runtime basics only; it cannot predict dataset-specific resource sufficiency.
+  const details=runtime.status==='blocked' ? runtime.blocking_reasons : runtime.warnings;
+  $('readiness').textContent=runtime.status==='ready'
+    ? `Runtime checks passed · requested CUDA device verified · COLMAP ${colmap.version}. Dataset-specific resource sufficiency is unknown.`
+    : runtime.status==='uncertain'
+      ? `Runtime checks completed with uncertainty · ${deviceLabel}: ${details.join(' ')} Dataset-specific resource sufficiency is unknown.`
+      : `Runtime checks failed: ${details.join(' ')}`;
+  $('readiness').classList.toggle('warning', runtime.status!=='ready');
   updateStartAvailability();
   $('storageNote').textContent=`Input: ${formatBytes(data.source_bytes)}. Raw depth/normal data scale: ${formatBytes(value.resources.raw_depth_normal_data_scale_bytes)}. ${value.resources.storage_note}`;
 }
@@ -775,10 +780,8 @@ function updateStartAvailability() {
   if (startPending) pending=true;
   if (configurationValid===null) pending=true;
   else if (configurationValid===false) reasons.push('Fix the invalid configuration.');
-  if (colmapAvailable===null) pending=true;
-  else if (colmapAvailable===false) reasons.push('COLMAP is not available.');
-  else if (colmapCuda===false) reasons.push('The selected COLMAP was built without CUDA.');
-  if (gpuAvailable===false) reasons.push('No CUDA GPU is available.');
+  if (runtimeStatus===null) pending=true;
+  else if (runtimeStatus==='blocked') reasons.push('Runtime compatibility checks failed; review the readiness message.');
   if (!$('runPath').value.trim()) reasons.push('Choose a results folder.');
   else if (runPathValid===false) reasons.push('Fix the results folder first.');
   else if (runPathValid!==true) pending=true;
@@ -811,7 +814,7 @@ function resetWorkspaceState() {
   $('registrationNotice').hidden=true; $('resultRegistrationNotice').hidden=true;
   pipelineErrorSignature=undefined; renderPipelineError(null);       // force-hide the previous run's card
   automaticAudit=null; auditGeneration+=1; locationRequestSerial+=1; previewGeneration+=1;
-  if ($('logViewer').open) $('logViewer').close(); if ($('inspector').open) $('inspector').close(); clearError(); runPathValid=null; colmapAvailable=null; colmapCuda=null; gpuAvailable=null; configurationValid=null;
+  if ($('logViewer').open) $('logViewer').close(); if ($('inspector').open) $('inspector').close(); clearError(); runPathValid=null; colmapAvailable=null; colmapCuda=null; gpuAvailable=null; runtimeStatus=null; configurationValid=null;
 }
 $('newReconstruction').onclick=()=>{
   resetWorkspaceState(); mode='new'; newAuditActive=false; auditReady=false; selectedPreset='Balanced'; section='photos';

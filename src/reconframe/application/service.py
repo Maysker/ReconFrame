@@ -29,7 +29,7 @@ from ..orchestration import ReconstructionOrchestrator, note_model_selection, pi
 from ..patchmatch import run_patchmatch
 from ..presets import list_presets, resolve_preset_for_new_run, validate_custom_configuration
 from ..result import DEFAULT_PREVIEW_MAX_POINTS, generate_preview, preview_data_path, result_summary
-from ..setup import colmap_preflight, runtime_preflight, setup_preview
+from ..setup import colmap_preflight, requested_gpu_devices, runtime_preflight, setup_preview
 from ..sparse import reconstruct_sparse, select_sparse_model
 from ..sparse_review import (
     generate_sparse_preview, sparse_model_detail, sparse_preview_data_path,
@@ -86,7 +86,7 @@ class ReconFrameService:
         self._last_audit_source: Path | None = None
         self._lock = threading.RLock()
         self._preview_preflight_lock = threading.Lock()
-        self._preview_preflight: tuple[str | None, dict[str, Any]] | None = None
+        self._preview_preflight: tuple[tuple[str | None, tuple[tuple[str, str], ...]], dict[str, Any]] | None = None
 
     @property
     def run_root(self) -> Path | None:
@@ -273,13 +273,14 @@ class ReconFrameService:
             if runtime_configuration is not None else runtime_config_for(selection["configuration"])
         )
         executable = runtime.colmap.executable
-        # Fast, Balanced and Custom previews often share the same runtime. GPU inventory and COLMAP
-        # discovery are independent of their reconstruction settings, so reuse them for this service
-        # session. Changing the configured executable changes the key and refreshes the preflight.
+        devices = requested_gpu_devices(selection["configuration"])
+        cache_key = (executable, tuple(sorted(devices.items())))
+        # Fast, Balanced and Custom previews often share the same runtime. Reuse discovery for this
+        # service session while the executable and requested logical GPU indices remain identical.
         with self._preview_preflight_lock:
             cached = self._preview_preflight
-            if cached is None or cached[0] != executable:
-                cached = (executable, runtime_preflight(executable))
+            if cached is None or cached[0] != cache_key:
+                cached = (cache_key, runtime_preflight(executable, devices))
                 self._preview_preflight = cached
         return setup_preview(
             audit, preset_name, custom_configuration, run_directory, runtime_configuration,
@@ -372,19 +373,36 @@ class ReconFrameService:
         requested_name = run.get("artifacts", {}).get("requested_config")
         if requested_name and (root / requested_name).is_file():
             config = load_run_config(root, run["artifacts"])
-            colmap = colmap_preflight(config.colmap.executable)
-            if not colmap["available"]:
-                raise WorkspaceError(
-                    f"Cannot start reconstruction: {colmap['message']}. "
-                    "Configure a COLMAP executable in Reconstruction Setup or add 'colmap' to PATH."
-                )
-            if not colmap["cuda"]:
-                # Every ReconFrame reconstruction needs CUDA (PatchMatch has no CPU path); never start one that
-                # would fail later or run feature steps on the CPU.
-                raise WorkspaceError(
-                    f"Cannot start reconstruction: the COLMAP at {colmap['executable']} was built without CUDA "
-                    f"({colmap['banner']}). Use a CUDA-enabled COLMAP."
-                )
+            if resume:
+                colmap = colmap_preflight(config.colmap.executable)
+                if not colmap["available"]:
+                    raise WorkspaceError(
+                        f"Cannot start reconstruction: {colmap['message']}. "
+                        "Configure a COLMAP executable in Reconstruction Setup or add 'colmap' to PATH."
+                    )
+                if not colmap["cuda"]:
+                    raise WorkspaceError(
+                        f"Cannot start reconstruction: the COLMAP at {colmap['executable']} was built without CUDA "
+                        f"({colmap['banner']}). Use a CUDA-enabled COLMAP."
+                    )
+            else:
+                preflight = runtime_preflight(config.colmap.executable, requested_gpu_devices(config))
+                runtime = preflight["runtime"]
+                if runtime["status"] == "blocked":
+                    raise WorkspaceError("Cannot start reconstruction: " + "; ".join(runtime["blocking_reasons"]))
+                resolved_name = run.get("artifacts", {}).get("resolved_runtime")
+                resolved_path = root / resolved_name if resolved_name else None
+                prior = json.loads(resolved_path.read_text(encoding="utf-8")).get("colmap", {}) \
+                    if resolved_path is not None and resolved_path.is_file() else {}
+                current = preflight["colmap"]
+                if prior.get("sha256") and (
+                    prior.get("sha256") != current.get("sha256")
+                    or prior.get("executable") != current.get("executable")
+                ):
+                    raise WorkspaceError(
+                        "Cannot start reconstruction: the detected COLMAP executable differs from the identity "
+                        "recorded when this run was created"
+                    )
         return self.jobs.start(
             "reconstruction",
             lambda: ReconstructionOrchestrator(root).run(resume=resume),

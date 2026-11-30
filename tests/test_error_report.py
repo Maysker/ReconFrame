@@ -225,7 +225,7 @@ def test_interface_renders_reports_safely_and_gates_start() -> None:
     assert "COLMAP was not found" in html and "cannot start processing without COLMAP" in html
     assert "stage-message\">${stage.message}" not in script                     # stored messages are not injected as HTML
     assert "/api/log?path=${encodeURIComponent(path)}" in script and "/api/log/download?path=" in script
-    assert "runPathValid===false" in script and "colmapAvailable===false" in script
+    assert "runPathValid===false" in script and "runtimeStatus==='blocked'" in script
 
 
 def test_missing_colmap_explains_the_external_cuda_requirement(monkeypatch: pytest.MonkeyPatch) -> None:
