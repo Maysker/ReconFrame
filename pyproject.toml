@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reconframe"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local-first photogrammetry reconstruction and diagnostics tool"
 readme = "README.md"
 license = { file = "LICENSE" }

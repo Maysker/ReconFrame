@@ -14,7 +14,7 @@ From the reviewed public Git repository:
 
 ```bash
 packaging/debian/build-deb.sh
-sudo apt install ./dist/reconframe_1.0.0_amd64.deb
+sudo apt install ./dist/reconframe_1.0.1_amd64.deb
 reconframe --version
 reconframe check-colmap
 ```
