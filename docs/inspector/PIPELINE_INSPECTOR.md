@@ -69,3 +69,16 @@ that COLMAP did not log. No COLMAP logging or reconstruction algorithm is modifi
 The Inspector can only show what a run preserved. If a database, model, log or diagnostic was deleted, the associated
 view is incomplete. Diagnostic measurements characterize internal consistency and execution evidence; independent
 controls are still required for claims about real-world accuracy.
+
+To keep the read-only API and browser responsive:
+
+- the matching connectivity matrix is emitted only for runs with at most 400 images; graph summaries and the pair
+  browser remain available for larger runs;
+- a pair-browser page is limited to 500 rows;
+- each command-log summary retains at most 40 warning, error or fatal lines, and each displayed line is bounded;
+- an artifact directory inventory visits at most 20,000 entries and marks the result as truncated at that limit;
+- the sparse overview summarizes at most 20 model directories; detailed model and image endpoints remain bounded and
+  do not expose complete observation blobs.
+
+These are Inspector presentation limits. They do not delete or truncate the database, sparse model, logs or other
+canonical run artifacts.

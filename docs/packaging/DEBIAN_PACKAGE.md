@@ -50,6 +50,8 @@ These dependencies remain under their respective licenses and are not relicensed
 ReconFrame resolves COLMAP from the path selected in the application, `RECONFRAME_COLMAP`, or `colmap` on `PATH`.
 The public package description states that reconstruction requires a separately installed CUDA-enabled COLMAP and
 NVIDIA GPU. The package remains useful without COLMAP for Photo Audit and opening compatible existing runs.
+`reconframe check-colmap` exercises GPU feature extraction and matching on generated images; success verifies those
+external runtime operations, not reconstruction accuracy or resource capacity for a user's dataset.
 
 ## License metadata
 

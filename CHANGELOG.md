@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.1 — Unreleased
+
+Maintenance release preparing the existing ReconFrame workflow for safer public use. It does not change the Fast,
+Quality or Custom reconstruction algorithms or stage order.
+
+### Fixed
+
+- preserve photo identity and camera-group assignments across audit and dense preparation;
+- reject incomplete feature databases and invalid reconstruction configuration, and improve failure diagnostics;
+- recover interrupted sparse-model selection and metric-cloud promotion without accepting conflicting artifacts;
+- cancel COLMAP process groups during controlled desktop shutdown to reduce orphan-process risk;
+- validate a selected external COLMAP against the supported 4.x CUDA contract and distinguish verified, blocked and
+  uncertain CUDA-device configurations without confusing physical NVIDIA indices with logical CUDA indices;
+- clarify runtime, resource, scaling, matching, recovery, preview and Inspector limits in the public documentation.
+
 ## 1.0.0 — 2026-10-28
 
 First version of ReconFrame: a reproducible photogrammetry workflow with stage-level diagnostics, built around

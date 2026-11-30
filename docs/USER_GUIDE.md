@@ -21,8 +21,10 @@ audit/
 └── thumbnails/
 ```
 
-Supported inputs are JPEG, PNG, TIFF, BMP, and WebP files decodable by Pillow.
-Metrics are diagnostic only; ReconFrame does not automatically reject images.
+Supported inputs are JPEG, PNG, TIFF, BMP, and WebP files decodable by Pillow. There is no hardcoded 66-photo or
+cumulative-megapixel cap, but capacity for large datasets has not been established. Audit focus and exposure metrics
+are advisory. A new full run is stricter: every discovered image must decode, every expected database image must have
+at least one keypoint and descriptor after feature extraction, and at least two usable photographs are required.
 
 The application carries validated runs from audit through sparse and dense
 reconstruction to a standard fused PLY point cloud.
@@ -102,6 +104,11 @@ Minimal configuration (all fields shown are optional except the schema version):
 
 Each proposed audit group is assigned a distinct COLMAP camera.
 
+The built-in Fast profile caps the longest working image side at 2400 pixels and extracts at most 4096 SIFT features.
+Quality (`Balanced`) uses 3200 pixels and 8192 features. Fast is an unvalidated candidate; Quality has bounded internal
+acceptance validation, not a universal success or accuracy guarantee. A Custom profile is a user-defined configuration
+whose supported fields are validated by the backend, optionally initialized from either preset.
+
 ## Match extracted features
 
 Choose `matching.strategy` explicitly as `exhaustive` or `sequential` in the
@@ -111,10 +118,11 @@ configuration used to create the run, then match its validated feature database:
 reconframe match --run ./run
 ```
 
-Exhaustive is the default for configurations that omit the matching section.
-ReconFrame does not automatically change strategies. Sequential matching uses
-COLMAP database image order, an explicit overlap, optional quadratic overlap,
-and no loop-detection vocabulary tree.
+Exhaustive is the default for configurations that omit the matching section. Its possible pair count grows
+quadratically as `n × (n - 1) / 2`. ReconFrame does not automatically change strategies or apply a photo-count
+threshold. Sequential matching uses COLMAP database image order derived from ReconFrame's deterministic filename
+ordering, an explicit overlap, optional quadratic overlap, and no loop-detection vocabulary tree. Rename/order inputs
+appropriately when sequence adjacency is meaningful; EXIF capture time does not select the order.
 
 Matching runs against a per-attempt database snapshot. The canonical database
 is replaced atomically only after raw matches and geometrically verified pairs
@@ -152,6 +160,8 @@ reprojection error for every model. `diagnostics/camera_poses.json` contains
 all registered poses and intrinsics. COLMAP poses use the world-to-camera
 convention `x_camera = R(qvec) * x_world + tvec`; camera centers are
 `-R^T * tvec`. Sparse reconstruction preserves COLMAP's original binary model.
+Mapping can succeed while registering only a subset of the usable photographs; registration coverage and
+unregistered images must therefore be reviewed rather than treating stage completion as complete scene coverage.
 
 ## Prepare a dense workspace
 
@@ -181,8 +191,8 @@ Run GPU PatchMatch after dense preparation:
 reconframe patchmatch --run ./run
 ```
 
-ReconFrame verifies the CUDA-enabled COLMAP build and requested NVIDIA device,
-records GPU/driver/VRAM information, and checks a conservative disk lower bound
+ReconFrame verifies the CUDA-enabled COLMAP build and requested logical CUDA device when the visible-device evidence
+is reliable, records available GPU/driver/VRAM information, and checks a conservative disk lower bound
 before copying the immutable prepared workspace to `patchmatch-attempt-NN`.
 COLMAP writes depth and normal maps only inside that attempt. After complete
 validation the attempt directory is atomically renamed—without a second map
@@ -294,6 +304,15 @@ reconframe-desktop                              # the same interface in a PyWebV
   identity. The High v2 definition is kept but not offered for new runs; existing High runs keep their frozen preset
   and configuration. The COLMAP executable is a runtime setting: entering a path does not turn a preset into Custom
   and Reset does not change it.
+
+  Runtime status distinguishes a discovered COLMAP executable, reported CUDA build support, detected NVIDIA hardware
+  and verification of the requested logical CUDA index. Missing COLMAP, a CUDA-disabled build, a known non-4.x major
+  version, no visible NVIDIA GPU, or a reliably out-of-range requested device blocks a new full run. Missing or
+  unreliable `nvidia-smi`, and CUDA masking or reordering that cannot be mapped safely, produce an uncertainty warning
+  instead of a false rejection. A normal single visible NVIDIA GPU at logical index `0` is supported. These checks do
+  not prove reconstruction accuracy or dataset-specific RAM, VRAM or disk sufficiency; PatchMatch repeats its own
+  stage-specific checks. The new-run gate does not prevent opening existing frozen runs; resume keeps their stored
+  settings and applies the compatibility checks appropriate to an existing run.
 - **Reconstruct.**
   - Starts the complete feature-to-metric pipeline as one background job, with structured stage progress.
   - Can cancel an active COLMAP process without promoting partial output.
@@ -310,11 +329,18 @@ reconframe-desktop                              # the same interface in a PyWebV
   `RECONFRAME_WORKSPACE` environment variable.
 - A new folder name is chosen for every reconstruction, and the audit and run stages refuse folders that already
   contain files.
+- The setup estimate is approximate raw depth/normal-map payload, not total workspace usage. Undistorted dimensions
+  and registration coverage can differ, while input copies, databases, sparse and dense products, previews, logs,
+  retained attempts and other outputs are additional. Current free disk and VRAM readings are snapshots only.
 - The desktop app opens native folder dialogs. In a web browser, folder paths are pasted, because browsers do not
   reveal local paths.
 
 **Run records.** Every new run freezes its preset name and version and its complete requested and resolved
 configuration. Runs without preset metadata are displayed as Custom / legacy and keep their stored configuration.
+Resume refuses changed source identities, configuration or incompatible dependencies rather than adopting them.
+Stage outputs and recovery candidates are revalidated; conflicting pre-existing artifacts are preserved and reported,
+not silently accepted or overwritten. Use only one active writer for a run. The application prevents a second job in
+the same process, but separate ReconFrame processes must not write to the same run concurrently.
 
 **Navigation and display levels.** The application header and workflow navigation remain stable while `main` scrolls.
 The navigation contains one validation-gated primary action for the current step, so long audit reports, galleries
@@ -368,4 +394,5 @@ The default limit is 250,000 points and the result API accepts a different
 limit up to one million points. Preview metadata records the source SHA-256,
 point counts, sampling version, attributes, and bounds. A matching cached
 preview is reused when a run is reopened; changing the source cloud invalidates
-it. The viewer provides orbit, pan, zoom, fit-to-cloud, and point-size controls.
+it. These limits apply only to the derived preview and never truncate the canonical PLY. The viewer provides orbit,
+pan, zoom, fit-to-cloud, and point-size controls.

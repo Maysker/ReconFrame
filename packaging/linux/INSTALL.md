@@ -28,7 +28,8 @@ ReconFrame resolves COLMAP in this order:
 4. `colmap` on `PATH`.
 
 After installing, `install.sh` runs `reconframe check-colmap`, which performs GPU feature extraction and matching on
-two generated images. Run it again whenever the COLMAP installation or driver changes.
+two generated images. This checks the external COLMAP/CUDA runtime, not reconstruction accuracy or dataset-specific
+RAM, VRAM and disk sufficiency. Run it again whenever the COLMAP installation or driver changes.
 
 ## Install, check and uninstall
 

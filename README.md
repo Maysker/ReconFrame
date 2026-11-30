@@ -6,11 +6,12 @@
   ReconFrame
 </h1>
 
-**Reproducible Photogrammetry & Pipeline Diagnostics**
+**Open-source photogrammetry workflow and pipeline diagnostics**
 
-ReconFrame is a local-first Linux application for running a repeatable photogrammetry workflow and inspecting the
-evidence produced by each stage. It provides a PyWebView desktop interface, a local browser interface and command-line
-stage controls.
+ReconFrame is a local-first Linux application that makes a COLMAP reconstruction observable, repeatable and easier to
+diagnose. It audits photographs, runs a staged sparse-to-dense workflow, validates outputs before promotion, preserves
+attempts and commands, and exposes the evidence produced by each stage. It provides a desktop interface, a local
+browser interface and command-line stage controls.
 
 **Release:** ReconFrame 1.0.0 · [Source](https://github.com/Maysker/ReconFrame) ·
 [Releases](https://github.com/Maysker/ReconFrame/releases) · [User guide](docs/USER_GUIDE.md)
@@ -41,14 +42,28 @@ SiftGPU or their libraries.
 - Optional metric calibration from photo GPS, with explicit checks, statuses and limitations.
 - Local desktop, browser and command-line interfaces.
 
+## Install and run
+
+On the supported Ubuntu target, install the current [v1.0.0 Debian package](#debian-package-installation), or follow the
+[source installation](#source-installation) instructions. Install a compatible external COLMAP 4.x CUDA build, then:
+
+```bash
+reconframe check-colmap
+reconframe-desktop
+# Or: reconframe serve --open-browser
+```
+
+The self-test checks the external GPU runtime. Choose a photo folder in the application to begin the mandatory audit;
+no reconstruction starts until the setup checks and configuration are resolved.
+
 ## Photo Audit and reconstruction workflow
 
 The interface follows **Home → Photos → Quality → Reconstruct → Result**.
 
 1. **Photos:** choosing a folder starts the mandatory Photo Audit automatically. Pending, running, completed and
    failed states are shown directly. Completed results are reused only while the photo selection is unchanged.
-2. **Quality:** ReconFrame resolves the selected profile, COLMAP runtime, GPU and storage readiness before enabling
-   reconstruction.
+2. **Quality:** ReconFrame resolves the selected profile and checks the selected COLMAP/CUDA runtime before enabling
+   reconstruction. Storage figures are estimates, not a whole-run capacity guarantee.
 3. **Reconstruct:** progress, cancellation, failures, resumable states and sparse-model review remain visible.
 4. **Result:** the validated fused PLY, run summary, diagnostics and point-cloud preview are available together.
 
@@ -77,8 +92,8 @@ profile identity.
 
 ![ReconFrame Quality setup ready to start with external CUDA-enabled COLMAP](docs/assets/screenshots/reconstruction-setup.png)
 
-*Quality selected in Advanced mode, with immutable profile settings, genuine GPU and external COLMAP 4.2.0 readiness,
-and the validation-gated Start action enabled.*
+*Quality selected in Advanced mode, with immutable profile settings, detected NVIDIA hardware and a verified external
+COLMAP 4.2.0 CUDA runtime. These checks do not establish dataset-specific RAM, VRAM or disk sufficiency.*
 
 ### Advanced configuration
 
@@ -100,9 +115,10 @@ offered for new runs. Runs created before preset metadata existed open as Custom
 | COLMAP | COLMAP 4.x built with CUDA; development acceptance used COLMAP 4.2.0 |
 | Desktop interface | PyWebView plus PyGObject, GTK 3 and WebKitGTK; otherwise use the browser interface |
 
-CUDA is required by the current reconstruction profiles. ReconFrame refuses to start reconstruction when runtime
-preflight cannot confirm a suitable COLMAP/CUDA environment. It does not silently change settings to fit different
-hardware.
+CUDA is required by the current reconstruction profiles. New full reconstructions are blocked when COLMAP is missing,
+reports no CUDA support, has a known unsupported major version, or when the requested logical CUDA device is clearly
+unavailable. Ambiguous device visibility is reported as unverified rather than rejected. ReconFrame does not silently
+replace the selected executable or change settings to fit different hardware.
 
 ## Configure external COLMAP
 
@@ -119,8 +135,8 @@ Then verify the runtime:
 reconframe check-colmap
 ```
 
-The check performs GPU feature extraction and matching on generated images. It validates runtime availability, not
-reconstruction quality for a particular dataset.
+The check performs GPU feature extraction and matching on generated images. It validates the external runtime path,
+not reconstruction accuracy or RAM, VRAM and disk sufficiency for a particular dataset.
 
 ## Debian package installation
 
@@ -234,8 +250,27 @@ source because publication rights were not established.
 Important limits:
 
 - current platform validation is limited to one Linux/NVIDIA/CUDA environment;
+- there is no hardcoded 66-photo or cumulative-megapixel product cap, but practical capacity for large datasets has
+  not been established;
+- supported inputs are JPEG, PNG, TIFF, BMP and WebP. Every selected file must decode, every expected image must yield
+  features, and a complete reconstruction requires at least two usable photographs;
 - Fast remains a candidate configuration;
 - Quality's `VERIFIED` label records bounded internal acceptance, not third-party certification;
+- Fast limits the longest working side to 2400 px and SIFT extraction to 4096 features; Quality uses 3200 px and 8192
+  features. Custom settings are user-defined and backend-validated;
+- exhaustive matching considers up to `n × (n - 1) / 2` pairs. Sequential matching follows COLMAP's filename-derived
+  database ordering and configured overlap; ReconFrame does not choose a strategy from dataset size;
+- runtime checks distinguish executable discovery, COLMAP CUDA support, NVIDIA hardware detection and requested
+  logical-device verification. Masked or reordered CUDA devices can remain unverified, and no check predicts
+  dataset-specific RAM, VRAM or total disk capacity;
+- displayed map-payload storage is approximate and excludes parts of the complete workspace. Input copies, sparse and
+  dense products, previews, logs, failed attempts and retained intermediate data can require substantially more space;
+- sparse mapping can register only part of the input or produce several models. Resume reuses the run's frozen
+  configuration and validates inputs and artifacts; use only one active writer for a run;
+- the dense result preview defaults to 250,000 points and accepts at most 1,000,000. This sampling never truncates the
+  canonical PLY;
+- the Inspector connectivity matrix is limited to 400 images, with additional bounded views documented in the
+  [Inspector guide](docs/inspector/PIPELINE_INSPECTOR.md);
 - the Inspector can show only evidence retained by a run;
 - ReconFrame does not provide meshing or point-cloud editing;
 - the public package is unsigned and no APT repository is currently provided.
