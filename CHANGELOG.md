@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 — Unreleased
+## 1.0.1 — 2026-12-02
 
 Maintenance release preparing the existing ReconFrame workflow for safer public use. It does not change the Fast,
 Quality or Custom reconstruction algorithms or stage order.

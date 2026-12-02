@@ -13,7 +13,7 @@ diagnose. It audits photographs, runs a staged sparse-to-dense workflow, validat
 attempts and commands, and exposes the evidence produced by each stage. It provides a desktop interface, a local
 browser interface and command-line stage controls.
 
-**Release:** ReconFrame 1.0.0 · [Source](https://github.com/Maysker/ReconFrame) ·
+**Release:** ReconFrame 1.0.1 · [Source](https://github.com/Maysker/ReconFrame) ·
 [Releases](https://github.com/Maysker/ReconFrame/releases) · [User guide](docs/USER_GUIDE.md)
 
 ![ReconFrame Pipeline Inspector showing measured feature-matching diagnostics](docs/assets/screenshots/pipeline-inspector.png)
@@ -44,7 +44,7 @@ SiftGPU or their libraries.
 
 ## Install and run
 
-On the supported Ubuntu target, install the current [v1.0.0 Debian package](#debian-package-installation), or follow the
+On the supported Ubuntu target, install the current [v1.0.1 Debian package](#debian-package-installation), or follow the
 [source installation](#source-installation) instructions. Install a compatible external COLMAP 4.x CUDA build, then:
 
 ```bash
@@ -140,13 +140,16 @@ not reconstruction accuracy or RAM, VRAM and disk sufficiency for a particular d
 
 ## Debian package installation
 
-Download `reconframe_1.0.0_amd64.deb` from the
-[ReconFrame v1.0.0 release](https://github.com/Maysker/ReconFrame/releases/tag/v1.0.0), then install it with APT:
+Download `reconframe_1.0.1_amd64.deb` from the
+[ReconFrame v1.0.1 release](https://github.com/Maysker/ReconFrame/releases/tag/v1.0.1), then install it with APT:
 
 ```bash
-sudo apt install ./reconframe_1.0.0_amd64.deb
+sudo apt install ./reconframe_1.0.1_amd64.deb
 reconframe check-colmap
 ```
+
+The previous package remains available from the
+[ReconFrame v1.0.0 release](https://github.com/Maysker/ReconFrame/releases/tag/v1.0.0).
 
 APT supplies ReconFrame's Python and desktop dependencies. The package installs the CLI, desktop launcher, menu entry
 and generic RF icon. It does not include COLMAP. Package construction is documented in
